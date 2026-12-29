@@ -1,0 +1,31 @@
+{
+	"id": "/",
+	"name": "NeuronLab — 0 vs 1 Neural Network Lab",
+	"short_name": "NeuronLab",
+	"description": "Interactive neural network studio powered by Transformers.js for learning training, weights, loss, and neuron predictions on handwritten 0s and 1s.",
+	"start_url": "/",
+	"scope": "/",
+	"display": "standalone",
+	"background_color": "#f8fafc",
+	"theme_color": "#f8fafc",
+	"icons": [
+		{
+			"src": "/icons/icon-192.png",
+			"sizes": "192x192",
+			"type": "image/png",
+			"purpose": "any"
+		},
+		{
+			"src": "/icons/icon-512.png",
+			"sizes": "512x512",
+			"type": "image/png",
+			"purpose": "any"
+		},
+		{
+			"src": "/icons/maskable-512.png",
+			"sizes": "512x512",
+			"type": "image/png",
+			"purpose": "maskable"
+		}
+	]
+}
