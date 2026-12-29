@@ -2,6 +2,7 @@ import { For, Show, createMemo, createSignal } from 'solid-js';
 import { GRID_SIZE, type TrainingSample } from '../ml/dataset';
 import type { BackpropSummary } from '../ml/network';
 import { inkShade } from '../ml/visuals';
+import { DatasetAnalytics } from './DatasetAnalytics';
 
 interface DatasetGalleryProps {
 	samples: TrainingSample[];
@@ -81,6 +82,10 @@ export function DatasetGallery(props: DatasetGalleryProps) {
 					</button>
 				</div>
 			</div>
+
+			<DatasetAnalytics samples={props.samples} />
+
+			<div class="divider" />
 
 			<Show
 				when={filteredSamples().length > 0}

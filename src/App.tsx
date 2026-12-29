@@ -1,6 +1,7 @@
 import { For } from 'solid-js';
 import './App.css';
 import { DatasetGallery } from './components/DatasetGallery';
+import { DecisionBoundary } from './components/DecisionBoundary';
 import { DrawingPad } from './components/DrawingPad';
 import { NetworkGraph } from './components/NetworkGraph';
 import { NeuronInspector } from './components/NeuronInspector';
@@ -27,6 +28,9 @@ const App = () => {
 					</a>
 					<a href="#loss-section" class="nav-link">
 						Loss & Weights
+					</a>
+					<a href="#boundary-section" class="nav-link">
+						Boundary
 					</a>
 					<a href="#dataset-section" class="nav-link">
 						Training Data
@@ -161,6 +165,17 @@ const App = () => {
 						}
 					/>
 				</div>
+
+				{/* Interactive 2D Decision Boundary Heatmap */}
+				<DecisionBoundary
+					weights={lab.weights()}
+					samples={lab.samples()}
+					evaluation={lab.evaluation()}
+					currentPixels={lab.pixels()}
+					selectedNeuron={lab.selectedNeuron()}
+					epoch={lab.epoch()}
+					onProbePixels={(px) => lab.loadSamplePixels(px)}
+				/>
 
 				{/* Interactive Training Dataset Gallery */}
 				<DatasetGallery
