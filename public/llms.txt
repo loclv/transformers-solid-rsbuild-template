@@ -1,0 +1,63 @@
+# NeuronLab
+
+> NeuronLab is an interactive, browser-based neural network education lab for learning how a `64 -> 6 -> 2` multilayer perceptron classifies handwritten `0` and `1` digits. Built with SolidJS 2, Rsbuild, Bun, Chart.js, Recharts, and `@huggingface/transformers`, it runs 100% client-side with offline PWA support and 4 languages (`en`, `ja`, `vi`, `zh`).
+
+## Key Capabilities
+
+- **8×8 Handwritten Digit Drawing Pad**: Draw `0` or `1` with pen/eraser tools, convert strokes live via `RawImage -> Tensor [1, 8, 8]`, and save drawings directly into the training set.
+- **Interactive Neural Network Graph**: Explore the 64 input pixels, 6 hidden neurons (`H1–H6`), and 2 output neurons (`0` vs `1`) with edge weights colored by sign (`+w` blue excites, `-w` red inhibits) and thickness scaled by `|w|`.
+- **Deep Neuron Inspector**: Click any input pixel, hidden filter, or output neuron to inspect its 8×8 weight heatmap, dot product `Σ(w·x)`, bias `b` slider, pre-activation `z`, Sigmoid curve `σ(z)`, Softmax probability, and backprop gradients (`∂L/∂z`, avg `|Δw|`).
+- **Live Training & Loss Lab**: Step 1 epoch, run bursts (`+20` / `+25` epochs), or auto-train with adjustable learning rate `η`; monitor Cross-Entropy Loss, Accuracy, and the 2×2 Confusion Matrix (TP/FN/FP/TN, Precision, Recall, Specificity, F1).
+- **2D Decision Boundary Heatmap**: Interactive 32×32 cached heatmap in Feature Space (Center Spine vs Outer Ring ink) or any Pixel Pair sweep, with live 50% contour line and click/drag tensor probing.
+- **Training Data Input, Analytics & Gallery**: Inspect class balance and pixel distributions (Chart.js), filter/load/delete samples, restore the 12 starter patterns, or import/export custom training data via JSON, 8×8 ASCII grids, 64-number vectors, or file upload.
+- **Optional Pretrained ViT Comparison**: Compare a hand-drawn digit against `Xenova/vit-base-patch16-224` ONNX embeddings via cosine similarity (`cos_sim()`) when Hugging Face Hub is reachable.
+
+## Architecture & Math
+
+- **Topology**: `64 (8×8 pixels) -> 6 (Sigmoid hidden layer) -> 2 (Softmax output layer)`
+- **Parameter count**: `404` trainable float32 parameters stored as `@huggingface/transformers` `Tensor` objects (`W1 [6, 64]`, `b1 [6]`, `W2 [2, 6]`, `b2 [2]`)
+- **Loss & optimization**: Cross-entropy loss `L = -(1/N) Σ log P(true)` with full-batch backpropagation gradient descent `w ← w − η · ∂L/∂w`
+- **Primitives used**: `Tensor`, `RawImage`, `dot()`, `softmax()`, `cos_sim()`, `randn()`, and optional `pipeline()` from `@huggingface/transformers`
+- **Privacy & storage**: Runs entirely in the browser; no backend server or user account is required. Persists only two `localStorage` keys: `lang` (preferred locale) and `neuronlab_01_dataset_v1` (training samples).
+
+## Training Data Input Formats
+
+Users can add or replace training samples in the Training Data section using any of three formats:
+
+1. **JSON** (single object or array): `[{ "label": 0, "name": "Oval 0", "pixels": [/* 64 numbers in 0..1 or 8x8 matrix */] }]`
+2. **8×8 ASCII Grid**: 8 lines using `.` (`0.0`), `:` (`0.35`), `+` (`0.68`), `#` (`1.0`), `0`, or `1`
+3. **Numeric Vector**: 64 comma- or whitespace-separated numbers (`0..1`, or `0..255` auto-normalized when max > 1)
+
+## Localization (i18n)
+
+Supported locales: English (`en`), Japanese (`ja`), Vietnamese (`vi`), Chinese (`zh`).
+
+Priority order (highest to lowest):
+
+1. Manual language switcher selection (persisted to `localStorage["lang"]`)
+2. Saved `localStorage["lang"]` preference
+3. URL parameter (`?lang=ja`, `?l=ja`) or leading path segment (`/ja`)
+4. Browser language (`navigator.languages`, then `navigator.language`)
+5. Default fallback (`en`)
+
+## Pages & Entry Points
+
+- [NeuronLab (English)](/): Default interactive lab interface
+- [NeuronLab (English, explicit)](/?lang=en): Force English locale when no saved preference overrides it
+- [NeuronLab (Japanese)](/?lang=ja): Force Japanese locale (`日本語`)
+- [NeuronLab (Vietnamese)](/?lang=vi): Force Vietnamese locale (`Tiếng Việt`)
+- [NeuronLab (Chinese)](/?lang=zh): Force Chinese locale (`中文`)
+- [Web App Manifest](/manifest.webmanifest): PWA installation metadata and icon definitions
+- [Robots Policy](/robots.txt): Crawler rules and `llms.txt` reference
+
+## Documentation
+
+- [README](../README.md): Setup, Bun commands, i18n diagram, and PWA testing notes (source repository)
+- [Architecture Notes](../docs/ARCHITECTURE.md): Module map, Solid 2 reactivity, rAF tensor batching, and edge-case safeguards (source repository)
+- [Training Data Guide](../docs/TRAINING_DATA.md): Input formats, validation/clamping rules, starter dataset, and import/export workflows (source repository)
+- [SEO & llms.txt Guide](../docs/SEO_AND_LLMS.md): Metadata, OpenGraph/Twitter tags, JSON-LD, `SITE_URL` config, and verification steps (source repository)
+
+## Optional
+
+- **Framework note**: The app is built with **SolidJS 2** (`solid-js@2` + `@solidjs/web@2`), not Solid 1 or React. `react`/`react-dom`/`recharts` are bundled solely for the isolated `LossAccuracyChart` island.
+- **PWA offline behavior**: Production builds generate `dist/sw.js` with precached same-origin build assets and intentional no-`skipWaiting` activation. External Hugging Face / ONNX requests bypass the service worker.

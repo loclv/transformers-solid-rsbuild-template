@@ -1,7 +1,16 @@
-import { For, Show, createMemo, createSignal } from 'solid-js';
+import {
+	For,
+	Match,
+	Show,
+	Switch,
+	createEffect,
+	createMemo,
+	createSignal,
+} from 'solid-js';
+import { useI18n } from '../i18n';
 import { GRID_SIZE } from '../ml/dataset';
 import {
-	describeHiddenNeuron,
+	analyzeHiddenNeuron,
 	type BackpropSummary,
 	type ForwardTrace,
 	type NetworkWeightsSnapshot,
@@ -51,12 +60,16 @@ const SIGMOID_CURVE_PATH = Array.from({ length: 49 }, (_, i) => {
 }).join(' ');
 
 function SigmoidPlot(props: { z: number; a: number }) {
+	const { t } = useI18n();
 	return (
 		<svg
 			class="sigmoid-svg"
 			viewBox={`0 0 ${SIGMOID_W} ${SIGMOID_H}`}
 			role="img"
-			aria-label={`Sigmoid activation curve at z equals ${props.z.toFixed(2)} and a equals ${props.a.toFixed(2)}`}
+			aria-label={t().inspector.sigmoidAria(
+				props.z.toFixed(2),
+				props.a.toFixed(2),
+			)}
 		>
 			<line
 				x1={SIGMOID_PAD_X}
@@ -137,6 +150,7 @@ function InputNeuronView(props: {
 	weights: NetworkWeightsSnapshot;
 	onSelectNeuron: (neuron: SelectedNeuron) => void;
 }) {
+	const { t } = useI18n();
 	const row = () => Math.floor(props.index / GRID_SIZE);
 	const col = () => props.index % GRID_SIZE;
 	const xVal = () => props.trace.inputPixels[props.index] ?? 0;
@@ -146,30 +160,30 @@ function InputNeuronView(props: {
 			<div class="inspector-top">
 				<div>
 					<p class="inspector-kicker">
-						Input Layer · Pixel Sensor ({row() + 1}, {col() + 1})
+						{t().inspector.inputKicker(row() + 1, col() + 1)}
 					</p>
 					<h3 class="inspector-title">
-						Input Neuron x[{row()}, {col()}]
+						{t().inspector.inputTitle(row(), col())}
 					</h3>
 				</div>
 				<div class="inspector-big-metric">
-					<span class="metric-caption">Brightness</span>
+					<span class="metric-caption">{t().inspector.brightness}</span>
 					<span class="mono-big">{xVal().toFixed(2)}</span>
 				</div>
 			</div>
 
 			<p class="inspector-prose">
-				An input neuron is simply one pixel from your 8×8 drawing. It measures
-				how much ink is at row {row() + 1}, column {col() + 1} (0.00 = blank
-				paper, 1.00 = solid ink) and sends that number to all 6 hidden neurons.
+				{t().inspector.inputProse(row() + 1, col() + 1)}
 			</p>
 
 			<div class="divider" />
 
 			<div class="inspector-section">
 				<div class="mini-label-row">
-					<span class="section-kicker">Outgoing Weights to Hidden Layer</span>
-					<span class="mono-meta">signal = x · w</span>
+					<span class="section-kicker">
+						{t().inspector.outgoingWeightsTitle}
+					</span>
+					<span class="mono-meta">{t().inspector.signalFormula}</span>
 				</div>
 				<div class="contrib-table">
 					<For each={HIDDEN_INDICES}>
@@ -184,7 +198,9 @@ function InputNeuronView(props: {
 										props.onSelectNeuron({ layer: 'hidden', index: h })
 									}
 								>
-									<span class="contrib-name">→ Hidden H{h + 1}</span>
+									<span class="contrib-name">
+										{t().inspector.toHiddenNode(h + 1)}
+									</span>
 									<span
 										class={['mono-val', w() >= 0 ? 'pos-text' : 'neg-text']}
 									>
@@ -198,10 +214,7 @@ function InputNeuronView(props: {
 						}}
 					</For>
 				</div>
-				<p class="helper-caption">
-					Click any hidden neuron row above to follow this pixel's signal
-					forward.
-				</p>
+				<p class="helper-caption">{t().inspector.inputHelper}</p>
 			</div>
 		</div>
 	);
@@ -220,7 +233,16 @@ function HiddenNeuronView(props: {
 		value: number,
 	) => void;
 }) {
+	const { t } = useI18n();
 	const [hoveredPixel, setHoveredPixel] = createSignal<number | null>(null);
+
+	// Reset hovered pixel when switching between hidden neurons
+	createEffect(
+		() => props.index,
+		() => {
+			setHoveredPixel(null);
+		},
+	);
 
 	const rowWeights = createMemo(() => props.weights.w1[props.index] ?? []);
 	const maxAbs = createMemo(() =>
@@ -236,9 +258,38 @@ function HiddenNeuronView(props: {
 	const avgDeltaW = () =>
 		props.lastBackprop?.avgWeightDeltaW1[props.index] ?? 0;
 
-	const description = createMemo(() =>
-		describeHiddenNeuron(rowWeights(), wTo0(), wTo1(), props.epoch),
+	const analysis = createMemo(() =>
+		analyzeHiddenNeuron(rowWeights(), wTo0(), wTo1(), props.epoch),
 	);
+
+	const description = createMemo(() => {
+		const info = analysis();
+		const copy = t().inspector.neuronDesc;
+		if (info.kind === 'untrained') {
+			return { title: copy.untrainedTitle, summary: copy.untrainedSummary };
+		}
+		if (info.kind === 'digit1') {
+			const pattern =
+				info.pattern === 'center'
+					? copy.digit1PatternCenter
+					: copy.digit1PatternSlim;
+			return {
+				title: copy.digit1Title,
+				summary: copy.digit1Summary(formatSigned(info.weightToOne), pattern),
+			};
+		}
+		if (info.kind === 'digit0') {
+			const pattern =
+				info.pattern === 'ring'
+					? copy.digit0PatternRing
+					: copy.digit0PatternCurve;
+			return {
+				title: copy.digit0Title,
+				summary: copy.digit0Summary(formatSigned(info.weightToZero), pattern),
+			};
+		}
+		return { title: copy.supportingTitle, summary: copy.supportingSummary };
+	});
 
 	const topContributors = createMemo(() => {
 		const weights = rowWeights();
@@ -279,11 +330,15 @@ function HiddenNeuronView(props: {
 		<div class="inspector-body">
 			<div class="inspector-top">
 				<div>
-					<p class="inspector-kicker">Hidden Layer · {description().title}</p>
-					<h3 class="inspector-title">Hidden Neuron H{props.index + 1}</h3>
+					<p class="inspector-kicker">
+						{t().inspector.hiddenLayerPrefix} · {description().title}
+					</p>
+					<h3 class="inspector-title">
+						{t().inspector.hiddenTitle(props.index + 1)}
+					</h3>
 				</div>
 				<div class="inspector-big-metric">
-					<span class="metric-caption">Activation a</span>
+					<span class="metric-caption">{t().inspector.activationCaption}</span>
 					<span class="mono-big">{a().toFixed(2)}</span>
 				</div>
 			</div>
@@ -295,7 +350,9 @@ function HiddenNeuronView(props: {
 			<div class="hidden-visual-split">
 				<div class="weight-map-block">
 					<div class="mini-label-row">
-						<span class="section-kicker">8×8 Weight Filter (64 Weights)</span>
+						<span class="section-kicker">
+							{t().inspector.weightFilterTitle}
+						</span>
 						<span class="mono-meta">W1[{props.index}, :]</span>
 					</div>
 					<div
@@ -313,7 +370,11 @@ function HiddenNeuronView(props: {
 										type="button"
 										class={['weight-cell', { 'has-ink': xVal() > 0.35 }]}
 										style={{ background: weightHeatmapBg(wVal(), maxAbs()) }}
-										aria-label={`Weight at row ${r + 1} col ${c + 1} is ${formatSigned(wVal())}`}
+										aria-label={t().inspector.weightCellAria(
+											r + 1,
+											c + 1,
+											formatSigned(wVal()),
+										)}
 										onPointerEnter={() => setHoveredPixel(pIdx)}
 										onFocus={() => setHoveredPixel(pIdx)}
 										onClick={() =>
@@ -331,12 +392,16 @@ function HiddenNeuronView(props: {
 					<p class="hover-math-line mono-meta">
 						<Show
 							when={inspectedCell()}
-							fallback="Hover a square to inspect weight w and pixel x (black dot = ink drawn here)."
+							fallback={t().inspector.hoverMathFallback}
 						>
 							{(cell) => (
 								<>
-									Pixel ({cell().r + 1},{cell().c + 1}): x=
-									{cell().x.toFixed(2)} × w={formatSigned(cell().w)} ={' '}
+									{t().inspector.hoverMathDetail(
+										cell().r + 1,
+										cell().c + 1,
+										cell().x.toFixed(2),
+										formatSigned(cell().w),
+									)}
 									<strong>{formatSigned(cell().prod)}</strong>
 								</>
 							)}
@@ -346,21 +411,21 @@ function HiddenNeuronView(props: {
 
 				<div class="activation-block">
 					<div class="mini-label-row">
-						<span class="section-kicker">Sigmoid Squash σ(z)</span>
+						<span class="section-kicker">{t().inspector.sigmoidTitle}</span>
 						<span class="mono-meta">z = {formatSigned(z())}</span>
 					</div>
 					<SigmoidPlot z={z()} a={a()} />
 					<div class="formula-stack">
 						<div class="formula-row">
-							<span>Dot product Σ(w·x)</span>
+							<span>{t().inspector.dotProductLabel}</span>
 							<span class="mono-val">{formatSigned(dotSum())}</span>
 						</div>
 						<div class="formula-row">
-							<span>+ Bias b</span>
+							<span>{t().inspector.biasLabel}</span>
 							<span class="mono-val">{formatSigned(bias())}</span>
 						</div>
 						<div class="formula-row total-row">
-							<span>Pre-activation z</span>
+							<span>{t().inspector.preActivationLabel}</span>
 							<span class="mono-val">{formatSigned(z())}</span>
 						</div>
 					</div>
@@ -372,7 +437,7 @@ function HiddenNeuronView(props: {
 			<div class="slider-control">
 				<div class="slider-header">
 					<label for="bias-slider-hidden" class="section-kicker">
-						Experiment: Adjust Bias b (H{props.index + 1})
+						{t().inspector.adjustHiddenBias(props.index + 1)}
 					</label>
 					<span class="mono-val">{formatSigned(bias())}</span>
 				</div>
@@ -391,17 +456,14 @@ function HiddenNeuronView(props: {
 						)
 					}
 				/>
-				<p class="helper-caption">
-					Bias shifts how easily this neuron fires — drag it to watch a = σ(z)
-					and the prediction react live.
-				</p>
+				<p class="helper-caption">{t().inspector.biasHelper}</p>
 			</div>
 
 			<div class="divider" />
 
 			<div class="two-col-mini">
 				<div>
-					<span class="section-kicker">Outgoing Vote</span>
+					<span class="section-kicker">{t().inspector.outgoingVote}</span>
 					<div class="vote-list">
 						<button
 							type="button"
@@ -410,7 +472,7 @@ function HiddenNeuronView(props: {
 								props.onSelectNeuron({ layer: 'output', index: 0 })
 							}
 						>
-							<span>To Output "0"</span>
+							<span>{t().inspector.toOutput(0)}</span>
 							<span class={['mono-val', wTo0() >= 0 ? 'pos-text' : 'neg-text']}>
 								{formatSigned(wTo0())}
 							</span>
@@ -422,7 +484,7 @@ function HiddenNeuronView(props: {
 								props.onSelectNeuron({ layer: 'output', index: 1 })
 							}
 						>
-							<span>To Output "1"</span>
+							<span>{t().inspector.toOutput(1)}</span>
 							<span class={['mono-val', wTo1() >= 0 ? 'pos-text' : 'neg-text']}>
 								{formatSigned(wTo1())}
 							</span>
@@ -431,18 +493,18 @@ function HiddenNeuronView(props: {
 				</div>
 
 				<div>
-					<span class="section-kicker">Last Backprop Step</span>
+					<span class="section-kicker">{t().inspector.lastBackpropStep}</span>
 					<div class="backprop-stats">
 						<div class="formula-row">
-							<span>Error grad ∂L/∂z</span>
+							<span>{t().inspector.errorGradLabel}</span>
 							<span class="mono-val">
 								{props.lastBackprop
 									? formatSigned(gradZ(), 4)
-									: 'Not trained yet'}
+									: t().inspector.notTrainedYet}
 							</span>
 						</div>
 						<div class="formula-row">
-							<span>Avg weight shift |Δw|</span>
+							<span>{t().inspector.avgWeightShiftLabel}</span>
 							<span class="mono-val">
 								{props.lastBackprop ? avgDeltaW().toFixed(4) : '0.0000'}
 							</span>
@@ -459,13 +521,15 @@ function HiddenNeuronView(props: {
 			>
 				<div class="divider" />
 				<div class="top-contribs">
-					<span class="section-kicker">Strongest Active Pixels Right Now</span>
+					<span class="section-kicker">
+						{t().inspector.strongestPixelsTitle}
+					</span>
 					<div class="contrib-summary-grid">
 						<For each={topContributors().positive}>
 							{(c) => (
 								<div class="mini-contrib-item">
 									<span>
-										Pixel ({c.row + 1},{c.col + 1})
+										{t().inspector.pixelCoordLabel(c.row + 1, c.col + 1)}
 									</span>
 									<span class="mono-val pos-text">{formatSigned(c.prod)}</span>
 								</div>
@@ -475,7 +539,7 @@ function HiddenNeuronView(props: {
 							{(c) => (
 								<div class="mini-contrib-item">
 									<span>
-										Pixel ({c.row + 1},{c.col + 1})
+										{t().inspector.pixelCoordLabel(c.row + 1, c.col + 1)}
 									</span>
 									<span class="mono-val neg-text">{formatSigned(c.prod)}</span>
 								</div>
@@ -500,6 +564,7 @@ function OutputNeuronView(props: {
 		value: number,
 	) => void;
 }) {
+	const { t } = useI18n();
 	const bias = () => props.weights.b2[props.index] ?? 0;
 	const z = () => props.trace.outputZ[props.index] ?? 0;
 	const prob = () => props.trace.probs[props.index] ?? 0.5;
@@ -513,28 +578,30 @@ function OutputNeuronView(props: {
 		<div class="inspector-body">
 			<div class="inspector-top">
 				<div>
-					<p class="inspector-kicker">Output Layer · Softmax Decision Neuron</p>
-					<h3 class="inspector-title">Output Neuron "{props.index}"</h3>
+					<p class="inspector-kicker">{t().inspector.outputKicker}</p>
+					<h3 class="inspector-title">
+						{t().inspector.outputTitle(props.index)}
+					</h3>
 				</div>
 				<div class="inspector-big-metric">
-					<span class="metric-caption">Probability</span>
+					<span class="metric-caption">{t().inspector.probability}</span>
 					<span class="mono-big">{Math.round(prob() * 100)}%</span>
 				</div>
 			</div>
 
 			<p class="inspector-prose">
-				This output neuron collects the weighted votes of all 6 hidden feature
-				detectors to score how strongly your drawing looks like a{' '}
-				<strong>{props.index}</strong>. Transformers.js{' '}
-				<code class="mono-inline">softmax([z₀, z₁])</code> then turns the two
-				scores into probabilities summing to 100%.
+				{t().inspector.outputProseBeforeDigit}
+				<strong>{props.index}</strong>
+				{t().inspector.outputProseMid}
+				<code class="mono-inline">softmax([z₀, z₁])</code>
+				{t().inspector.outputProseAfterSoftmax}
 			</p>
 
 			<div class="divider" />
 
 			<div class="inspector-section">
 				<div class="mini-label-row">
-					<span class="section-kicker">Weighted Votes from Hidden Layer</span>
+					<span class="section-kicker">{t().inspector.weightedVotesTitle}</span>
 					<span class="mono-meta">z = Σ(w·a) + b</span>
 				</div>
 				<div class="contrib-table">
@@ -571,18 +638,21 @@ function OutputNeuronView(props: {
 				</div>
 				<div class="formula-stack" style={{ 'margin-top': '10px' }}>
 					<div class="formula-row">
-						<span>Bias b_{props.index}</span>
+						<span>{t().inspector.biasSubLabel(props.index)}</span>
 						<span class="mono-val">{formatSigned(bias())}</span>
 					</div>
 					<div class="formula-row total-row">
 						<span>
-							Raw Logit z_{props.index} (vs z_{otherIndex()} ={' '}
-							{formatSigned(otherZ())})
+							{t().inspector.rawLogitLabel(
+								props.index,
+								otherIndex(),
+								formatSigned(otherZ()),
+							)}
 						</span>
 						<span class="mono-val">{formatSigned(z())}</span>
 					</div>
 					<div class="formula-row">
-						<span>Softmax P(Digit {props.index})</span>
+						<span>{t().inspector.softmaxProbLabel(props.index)}</span>
 						<span class="mono-val">{(prob() * 100).toFixed(1)}%</span>
 					</div>
 				</div>
@@ -593,7 +663,7 @@ function OutputNeuronView(props: {
 			<div class="slider-control">
 				<div class="slider-header">
 					<label for="bias-slider-output" class="section-kicker">
-						Experiment: Adjust Output Bias b_{props.index}
+						{t().inspector.adjustOutputBias(props.index)}
 					</label>
 					<span class="mono-val">{formatSigned(bias())}</span>
 				</div>
@@ -618,13 +688,15 @@ function OutputNeuronView(props: {
 
 			<div class="backprop-stats">
 				<div class="formula-row">
-					<span>Last Backprop Gradient ∂L/∂z = p - y</span>
+					<span>{t().inspector.lastOutputGradLabel}</span>
 					<span class="mono-val">
-						{props.lastBackprop ? formatSigned(gradZ(), 4) : 'Not trained yet'}
+						{props.lastBackprop
+							? formatSigned(gradZ(), 4)
+							: t().inspector.notTrainedYet}
 					</span>
 				</div>
 				<div class="formula-row">
-					<span>Avg Output Weight Shift |Δw|</span>
+					<span>{t().inspector.avgOutputShiftLabel}</span>
 					<span class="mono-val">
 						{props.lastBackprop ? avgDeltaW().toFixed(4) : '0.0000'}
 					</span>
@@ -635,39 +707,41 @@ function OutputNeuronView(props: {
 }
 
 export function NeuronInspector(props: NeuronInspectorProps) {
+	const { t } = useI18n();
+
 	return (
-		<aside class="panel inspector-panel" aria-label="Selected neuron inspector">
-			<Show when={props.selected.layer === 'input'}>
-				<InputNeuronView
-					index={props.selected.index}
-					trace={props.trace}
-					weights={props.weights}
-					onSelectNeuron={props.onSelectNeuron}
-				/>
-			</Show>
-
-			<Show when={props.selected.layer === 'hidden'}>
-				<HiddenNeuronView
-					index={props.selected.index}
-					trace={props.trace}
-					weights={props.weights}
-					lastBackprop={props.lastBackprop}
-					epoch={props.epoch}
-					onSelectNeuron={props.onSelectNeuron}
-					onBiasChange={props.onBiasChange}
-				/>
-			</Show>
-
-			<Show when={props.selected.layer === 'output'}>
-				<OutputNeuronView
-					index={props.selected.index}
-					trace={props.trace}
-					weights={props.weights}
-					lastBackprop={props.lastBackprop}
-					onSelectNeuron={props.onSelectNeuron}
-					onBiasChange={props.onBiasChange}
-				/>
-			</Show>
+		<aside class="panel inspector-panel" aria-label={t().inspector.asideAria}>
+			<Switch>
+				<Match when={props.selected.layer === 'input'}>
+					<InputNeuronView
+						index={props.selected.index}
+						trace={props.trace}
+						weights={props.weights}
+						onSelectNeuron={props.onSelectNeuron}
+					/>
+				</Match>
+				<Match when={props.selected.layer === 'hidden'}>
+					<HiddenNeuronView
+						index={props.selected.index}
+						trace={props.trace}
+						weights={props.weights}
+						lastBackprop={props.lastBackprop}
+						epoch={props.epoch}
+						onSelectNeuron={props.onSelectNeuron}
+						onBiasChange={props.onBiasChange}
+					/>
+				</Match>
+				<Match when={props.selected.layer === 'output'}>
+					<OutputNeuronView
+						index={props.selected.index}
+						trace={props.trace}
+						weights={props.weights}
+						lastBackprop={props.lastBackprop}
+						onSelectNeuron={props.onSelectNeuron}
+						onBiasChange={props.onBiasChange}
+					/>
+				</Match>
+			</Switch>
 		</aside>
 	);
 }

@@ -1,19 +1,28 @@
 import { For, Show, createMemo, createSignal } from 'solid-js';
+import { useI18n } from '../i18n';
 import { GRID_SIZE, type TrainingSample } from '../ml/dataset';
 import type { BackpropSummary } from '../ml/network';
 import { inkShade } from '../ml/visuals';
 import { DatasetAnalytics } from './DatasetAnalytics';
+import { LayersIcon, PlusCircleIcon, RotateCcwIcon, XIcon } from './Icons';
+import { TrainingDataInput } from './TrainingDataInput';
 
 interface DatasetGalleryProps {
 	samples: TrainingSample[];
 	evaluation: BackpropSummary;
 	onLoadSample: (sample: TrainingSample) => void;
+	onImportSamples: (
+		incoming: TrainingSample[],
+		mode: 'append' | 'replace',
+	) => void;
 	onDeleteSample: (id: string) => void;
 	onResetDataset: () => void;
 }
 
 export function DatasetGallery(props: DatasetGalleryProps) {
+	const { t, localizeSampleName } = useI18n();
 	const [filter, setFilter] = createSignal<'all' | '0' | '1'>('all');
+	const [showInput, setShowInput] = createSignal(false);
 
 	const filteredSamples = createMemo(() => {
 		const f = filter();
@@ -22,22 +31,31 @@ export function DatasetGallery(props: DatasetGalleryProps) {
 		return props.samples.filter((s) => s.label === target);
 	});
 
-	const zeroCount = () => props.samples.filter((s) => s.label === 0).length;
-	const oneCount = () => props.samples.filter((s) => s.label === 1).length;
-	const studentCount = () =>
-		props.samples.filter((s) => s.source === 'student').length;
+	const counts = createMemo(() => {
+		let zeros = 0;
+		let ones = 0;
+		let student = 0;
+		for (const sample of props.samples) {
+			if (sample.label === 0) zeros++;
+			else ones++;
+			if (sample.source === 'student') student++;
+		}
+		return { zeros, ones, student };
+	});
 
 	return (
 		<section class="panel dataset-panel" id="dataset-section">
 			<div class="panel-header">
 				<div>
 					<h2 class="panel-title">
-						Training Dataset ({props.samples.length} Examples)
+						{t().datasetGallery.title(props.samples.length)}
 					</h2>
 					<p class="panel-subtitle">
-						{zeroCount()} zeros · {oneCount()} ones · {studentCount()} drawn by
-						you — click any card to load it on the pad and inspect how neurons
-						react
+						{t().datasetGallery.subtitle(
+							counts().zeros,
+							counts().ones,
+							counts().student,
+						)}
 					</p>
 				</div>
 
@@ -45,7 +63,7 @@ export function DatasetGallery(props: DatasetGalleryProps) {
 					<div
 						class="tool-group"
 						role="group"
-						aria-label="Filter training samples"
+						aria-label={t().datasetGallery.filterGroupAria}
 					>
 						<button
 							type="button"
@@ -53,7 +71,8 @@ export function DatasetGallery(props: DatasetGalleryProps) {
 							aria-pressed={filter() === 'all' ? 'true' : 'false'}
 							onClick={() => setFilter('all')}
 						>
-							All ({props.samples.length})
+							<LayersIcon size={13} />
+							<span>{t().datasetGallery.filterAll(props.samples.length)}</span>
 						</button>
 						<button
 							type="button"
@@ -61,7 +80,7 @@ export function DatasetGallery(props: DatasetGalleryProps) {
 							aria-pressed={filter() === '0' ? 'true' : 'false'}
 							onClick={() => setFilter('0')}
 						>
-							Zeros ({zeroCount()})
+							<span>{t().datasetGallery.filterZeros(counts().zeros)}</span>
 						</button>
 						<button
 							type="button"
@@ -69,19 +88,41 @@ export function DatasetGallery(props: DatasetGalleryProps) {
 							aria-pressed={filter() === '1' ? 'true' : 'false'}
 							onClick={() => setFilter('1')}
 						>
-							Ones ({oneCount()})
+							<span>{t().datasetGallery.filterOnes(counts().ones)}</span>
 						</button>
 					</div>
+
+					<button
+						type="button"
+						class="btn-secondary"
+						aria-expanded={showInput() ? 'true' : 'false'}
+						onClick={() => setShowInput((v) => !v)}
+					>
+						<PlusCircleIcon size={14} />
+						<span>
+							{showInput()
+								? t().dataInput.toggleClose
+								: t().dataInput.toggleOpen}
+						</span>
+					</button>
 
 					<button
 						type="button"
 						class="btn-ghost"
 						onClick={() => props.onResetDataset()}
 					>
-						Restore Starter Data
+						<RotateCcwIcon size={14} />
+						<span>{t().datasetGallery.restoreStarter}</span>
 					</button>
 				</div>
 			</div>
+
+			<Show when={showInput()}>
+				<TrainingDataInput
+					samples={props.samples}
+					onImportSamples={props.onImportSamples}
+				/>
+			</Show>
 
 			<DatasetAnalytics samples={props.samples} />
 
@@ -90,10 +131,7 @@ export function DatasetGallery(props: DatasetGalleryProps) {
 			<Show
 				when={filteredSamples().length > 0}
 				fallback={
-					<p class="empty-prediction">
-						No examples match this filter. Draw a digit on the pad above and
-						click Add Drawing as "0" or "1".
-					</p>
+					<p class="empty-prediction">{t().datasetGallery.emptyFilter}</p>
 				}
 			>
 				<div class="sample-grid">
@@ -102,13 +140,14 @@ export function DatasetGallery(props: DatasetGalleryProps) {
 							const stats = () => props.evaluation.sampleLosses[sample.id];
 							const isCorrect = () => stats()?.predicted === sample.label;
 							const lossVal = () => stats()?.loss ?? 0;
+							const displayName = () => localizeSampleName(sample);
 							return (
 								<div class="sample-card">
 									<button
 										type="button"
 										class="sample-card-main"
 										onClick={() => props.onLoadSample(sample)}
-										title={`Load ${sample.name} onto drawing pad`}
+										title={t().datasetGallery.loadCardTitle(displayName())}
 									>
 										<div class="sample-thumb" aria-hidden="true">
 											<For each={sample.pixels} keyed={false}>
@@ -125,8 +164,10 @@ export function DatasetGallery(props: DatasetGalleryProps) {
 
 										<div class="sample-meta">
 											<div class="sample-title-row">
-												<span class="sample-name">{sample.name}</span>
-												<span class="mono-meta">True: {sample.label}</span>
+												<span class="sample-name">{displayName()}</span>
+												<span class="mono-meta">
+													{t().datasetGallery.trueLabel(sample.label)}
+												</span>
 											</div>
 											<div class="sample-status-row">
 												<span
@@ -136,15 +177,17 @@ export function DatasetGallery(props: DatasetGalleryProps) {
 													]}
 												>
 													{isCorrect()
-														? `✓ Correct (${sample.label})`
-														: `✕ Guessed ${stats()?.predicted ?? '?'}`}
+														? t().datasetGallery.correctBadge(sample.label)
+														: t().datasetGallery.guessedBadge(
+																String(stats()?.predicted ?? '?'),
+															)}
 												</span>
 												<span class="mono-meta">L={lossVal().toFixed(2)}</span>
 											</div>
 											<div class="sample-origin">
 												{sample.source === 'student'
-													? 'Added by student'
-													: `Starter ${GRID_SIZE}×${GRID_SIZE} tensor`}
+													? t().datasetGallery.originStudent
+													: t().datasetGallery.originStarter(GRID_SIZE)}
 											</div>
 										</div>
 									</button>
@@ -152,11 +195,11 @@ export function DatasetGallery(props: DatasetGalleryProps) {
 									<button
 										type="button"
 										class="sample-delete-btn"
-										aria-label={`Remove ${sample.name} from training data`}
-										title="Remove from training dataset"
+										aria-label={t().datasetGallery.removeAria(displayName())}
+										title={t().datasetGallery.removeTitle}
 										onClick={() => props.onDeleteSample(sample.id)}
 									>
-										×
+										<XIcon size={14} />
 									</button>
 								</div>
 							);

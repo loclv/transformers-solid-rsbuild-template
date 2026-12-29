@@ -90,6 +90,10 @@ export class DigitNeuralNetwork {
 	epoch = 0;
 	lastBackprop: BackpropSummary | null = null;
 
+	// Reusable row scratch buffers prevent heap churn during training bursts
+	private readonly rowScratchInput = new Array<number>(INPUT_SIZE);
+	private readonly rowScratchHidden = new Array<number>(HIDDEN_SIZE);
+
 	constructor() {
 		this.w1 = randn([HIDDEN_SIZE, INPUT_SIZE]).mul_(0.35);
 		this.b1 = float32Zeros(HIDDEN_SIZE);
@@ -106,14 +110,22 @@ export class DigitNeuralNetwork {
 		this.lastBackprop = null;
 	}
 
-	getRow(tensor: Tensor, row: number, cols: number): number[] {
+	private copyRowInto(
+		tensor: Tensor,
+		row: number,
+		cols: number,
+		target: number[],
+	): number[] {
 		const data = tensor.data as Float32Array;
 		const start = row * cols;
-		const out = new Array<number>(cols);
 		for (let i = 0; i < cols; i++) {
-			out[i] = data[start + i];
+			target[i] = data[start + i] ?? 0;
 		}
-		return out;
+		return target;
+	}
+
+	getRow(tensor: Tensor, row: number, cols: number): number[] {
+		return this.copyRowInto(tensor, row, cols, new Array<number>(cols));
 	}
 
 	getSnapshot(): NetworkWeightsSnapshot {
@@ -134,8 +146,11 @@ export class DigitNeuralNetwork {
 	}
 
 	setBias(layer: 'hidden' | 'output', index: number, value: number): void {
+		if (!Number.isFinite(value)) return;
 		const target = layer === 'hidden' ? this.b1 : this.b2;
-		(target.data as Float32Array)[index] = value;
+		const buf = target.data as Float32Array;
+		if (index < 0 || index >= buf.length) return;
+		buf[index] = Math.max(-10, Math.min(10, value));
 	}
 
 	/**
@@ -149,16 +164,26 @@ export class DigitNeuralNetwork {
 		const hiddenA = new Array<number>(HIDDEN_SIZE);
 
 		for (let h = 0; h < HIDDEN_SIZE; h++) {
-			const weights = this.getRow(this.w1, h, INPUT_SIZE);
-			const z = dot(weights, pixels) + b1Data[h];
+			const weights = this.copyRowInto(
+				this.w1,
+				h,
+				INPUT_SIZE,
+				this.rowScratchInput,
+			);
+			const z = dot(weights, pixels) + (b1Data[h] ?? 0);
 			hiddenZ[h] = z;
 			hiddenA[h] = sigmoidScalar(z);
 		}
 
 		const outputZ = new Array<number>(OUTPUT_SIZE);
 		for (let o = 0; o < OUTPUT_SIZE; o++) {
-			const weights = this.getRow(this.w2, o, HIDDEN_SIZE);
-			outputZ[o] = dot(weights, hiddenA) + b2Data[o];
+			const weights = this.copyRowInto(
+				this.w2,
+				o,
+				HIDDEN_SIZE,
+				this.rowScratchHidden,
+			);
+			outputZ[o] = dot(weights, hiddenA) + (b2Data[o] ?? 0);
 		}
 
 		// Use Transformers.js softmax for probability distribution over [0, 1]
@@ -227,7 +252,11 @@ export class DigitNeuralNetwork {
 		samples: TrainingSample[],
 		learningRate: number,
 	): BackpropSummary {
-		if (samples.length === 0) {
+		if (
+			samples.length === 0 ||
+			!Number.isFinite(learningRate) ||
+			learningRate <= 0
+		) {
 			return this.evaluate(samples);
 		}
 
@@ -270,10 +299,12 @@ export class DigitNeuralNetwork {
 			outputGradAccum[1] += dz2[1];
 
 			for (let o = 0; o < OUTPUT_SIZE; o++) {
-				dB2[o] += dz2[o];
+				const dz2o = dz2[o] ?? 0;
+				dB2[o] = (dB2[o] ?? 0) + dz2o;
 				const rowOffset = o * HIDDEN_SIZE;
 				for (let h = 0; h < HIDDEN_SIZE; h++) {
-					dW2[rowOffset + h] += dz2[o] * trace.hiddenA[h];
+					const idx = rowOffset + h;
+					dW2[idx] = (dW2[idx] ?? 0) + dz2o * (trace.hiddenA[h] ?? 0);
 				}
 			}
 
@@ -281,15 +312,17 @@ export class DigitNeuralNetwork {
 			for (let h = 0; h < HIDDEN_SIZE; h++) {
 				let upstream = 0;
 				for (let o = 0; o < OUTPUT_SIZE; o++) {
-					upstream += dz2[o] * w2Data[o * HIDDEN_SIZE + h];
+					upstream += (dz2[o] ?? 0) * (w2Data[o * HIDDEN_SIZE + h] ?? 0);
 				}
-				const sigmoidDeriv = trace.hiddenA[h] * (1 - trace.hiddenA[h]);
+				const aH = trace.hiddenA[h] ?? 0;
+				const sigmoidDeriv = aH * (1 - aH);
 				const dz1 = upstream * sigmoidDeriv;
-				hiddenGradAccum[h] += dz1;
-				dB1[h] += dz1;
+				hiddenGradAccum[h] = (hiddenGradAccum[h] ?? 0) + dz1;
+				dB1[h] = (dB1[h] ?? 0) + dz1;
 				const rowOffset = h * INPUT_SIZE;
 				for (let i = 0; i < INPUT_SIZE; i++) {
-					dW1[rowOffset + i] += dz1 * sample.pixels[i];
+					const idx = rowOffset + i;
+					dW1[idx] = (dW1[idx] ?? 0) + dz1 * (sample.pixels[i] ?? 0);
 				}
 			}
 		}
@@ -313,9 +346,11 @@ export class DigitNeuralNetwork {
 			const gData = grad.data as Float32Array;
 			const step = new Float32Array(pData.length);
 			for (let i = 0; i < pData.length; i++) {
-				const delta = (gData[i] * invN + pData[i] * decay) * learningRate;
+				const pVal = pData[i] ?? 0;
+				const gVal = gData[i] ?? 0;
+				const delta = (gVal * invN + pVal * decay) * learningRate;
 				step[i] = delta;
-				pData[i] -= delta;
+				pData[i] = pVal - delta;
 			}
 			return step;
 		};
@@ -331,7 +366,7 @@ export class DigitNeuralNetwork {
 			let sumAbs = 0;
 			const offset = h * INPUT_SIZE;
 			for (let i = 0; i < INPUT_SIZE; i++) {
-				sumAbs += Math.abs(stepW1Data[offset + i]);
+				sumAbs += Math.abs(stepW1Data[offset + i] ?? 0);
 			}
 			avgWeightDeltaW1[h] = sumAbs / INPUT_SIZE;
 		}
@@ -340,7 +375,7 @@ export class DigitNeuralNetwork {
 		for (let o = 0; o < OUTPUT_SIZE; o++) {
 			let sumAbs = 0;
 			for (let h = 0; h < HIDDEN_SIZE; h++) {
-				sumAbs += Math.abs(stepW2Data[o * HIDDEN_SIZE + h]);
+				sumAbs += Math.abs(stepW2Data[o * HIDDEN_SIZE + h] ?? 0);
 			}
 			avgWeightDeltaW2[o] = sumAbs / HIDDEN_SIZE;
 		}
@@ -384,22 +419,32 @@ export function findClosestExamples(
 		.slice(0, limit);
 }
 
+export interface HiddenNeuronAnalysis {
+	kind: 'untrained' | 'digit1' | 'digit0' | 'supporting';
+	pattern: 'center' | 'slim' | 'ring' | 'curve' | null;
+	leansToward: '0' | '1' | 'neutral';
+	weightToZero: number;
+	weightToOne: number;
+}
+
 /**
- * Generate a plain-English interpretation of what a hidden neuron has learned
- * by analyzing its 8x8 weight tensor and its outgoing weights to Output 0 & Output 1.
+ * Analyze what a hidden neuron has learned from its 8x8 weight tensor
+ * and outgoing weights to Output 0 & Output 1. Returns locale-neutral
+ * metadata so UI components can render localized explanations.
  */
-export function describeHiddenNeuron(
+export function analyzeHiddenNeuron(
 	weights64: number[],
 	weightToZero: number,
 	weightToOne: number,
 	epoch: number,
-): { title: string; summary: string; leansToward: '0' | '1' | 'neutral' } {
+): HiddenNeuronAnalysis {
 	if (epoch === 0) {
 		return {
-			title: 'Untrained Random Filter',
-			summary:
-				'Before training starts, this neuron holds small random weights. It cannot tell a 0 from a 1 yet — press Train to watch a shape emerge.',
+			kind: 'untrained',
+			pattern: null,
 			leansToward: 'neutral',
+			weightToZero,
+			weightToOne,
 		};
 	}
 
@@ -425,34 +470,31 @@ export function describeHiddenNeuron(
 		Math.abs(voteDiff) < 0.25 ? 'neutral' : voteDiff > 0 ? '1' : '0';
 
 	if (leansToward === '1') {
-		const pattern =
-			centerSum > ringSum
-				? 'looks for ink down the center vertical spine (and penalizes wide side loops)'
-				: 'fires when outer loop edges are absent, signaling a slim vertical stroke';
 		return {
-			title: 'Digit "1" Feature Detector',
-			summary: `This neuron votes for Digit 1 (edge weight ${weightToOne >= 0 ? '+' : ''}${weightToOne.toFixed(2)} to Output 1). Its 8×8 filter ${pattern}.`,
+			kind: 'digit1',
+			pattern: centerSum > ringSum ? 'center' : 'slim',
 			leansToward,
+			weightToZero,
+			weightToOne,
 		};
 	}
 
 	if (leansToward === '0') {
-		const pattern =
-			ringSum > centerSum
-				? 'rewards ink around the outer oval ring while keeping the middle hollow'
-				: 'watches for curved sides that distinguish an oval 0 from a straight 1';
 		return {
-			title: 'Digit "0" Feature Detector',
-			summary: `This neuron votes for Digit 0 (edge weight ${weightToZero >= 0 ? '+' : ''}${weightToZero.toFixed(2)} to Output 0). Its 8×8 filter ${pattern}.`,
+			kind: 'digit0',
+			pattern: ringSum > centerSum ? 'ring' : 'curve',
 			leansToward,
+			weightToZero,
+			weightToOne,
 		};
 	}
 
 	return {
-		title: 'Supporting Stroke Detector',
-		summary:
-			'This neuron plays a subtle supporting role, picking up slanted strokes or off-center ink variations across both digits.',
+		kind: 'supporting',
+		pattern: null,
 		leansToward: 'neutral',
+		weightToZero,
+		weightToOne,
 	};
 }
 
@@ -510,10 +552,11 @@ export async function runPretrainedVisionComparison(
 				dtype: 'q8',
 				progress_callback: (info: { status?: string; progress?: number }) => {
 					if (onProgress) {
-						onProgress({
-							status: info.status ?? 'loading',
-							progress: info.progress,
-						});
+						onProgress(
+							info.progress !== undefined
+								? { status: info.status ?? 'loading', progress: info.progress }
+								: { status: info.status ?? 'loading' },
+						);
 					}
 				},
 			},

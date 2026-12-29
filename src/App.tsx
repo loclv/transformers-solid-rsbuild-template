@@ -1,51 +1,66 @@
-import { For } from 'solid-js';
+import { For, Show } from 'solid-js';
 import './App.css';
 import { DatasetGallery } from './components/DatasetGallery';
 import { DecisionBoundary } from './components/DecisionBoundary';
 import { DrawingPad } from './components/DrawingPad';
+import { PauseIcon, PlayIcon } from './components/Icons';
+import { LanguageSwitcher } from './components/LanguageSwitcher';
 import { NetworkGraph } from './components/NetworkGraph';
 import { NeuronInspector } from './components/NeuronInspector';
 import { TrainingLab } from './components/TrainingLab';
-import { GUIDED_STAGES, createNeuronLab } from './ml/createNeuronLab';
+import { useI18n } from './i18n';
+import { GUIDED_STAGE_IDS, createNeuronLab } from './ml/createNeuronLab';
 
 const App = () => {
 	const lab = createNeuronLab();
+	const { t } = useI18n();
+
+	const hasSamples = () => lab.samples().length > 0;
 
 	return (
 		<div class="app-shell">
 			{/* Strict 3-Zone Top Bar Contract */}
 			<header class="topbar">
 				<a href="#top" class="brand-wordmark">
-					NeuronLab
+					{t().meta.brand}
 				</a>
 
-				<nav class="top-nav" aria-label="Primary sections">
+				<nav class="top-nav" aria-label={t().nav.ariaLabel}>
 					<a href="#draw-section" class="nav-link">
-						Draw
+						{t().nav.draw}
 					</a>
 					<a href="#network-section" class="nav-link">
-						Network
+						{t().nav.network}
 					</a>
 					<a href="#loss-section" class="nav-link">
-						Loss & Weights
+						{t().nav.loss}
 					</a>
 					<a href="#boundary-section" class="nav-link">
-						Boundary
+						{t().nav.boundary}
 					</a>
 					<a href="#dataset-section" class="nav-link">
-						Training Data
+						{t().nav.dataset}
 					</a>
 				</nav>
 
 				<div class="top-action">
+					<LanguageSwitcher />
 					<button
 						type="button"
 						class="btn-primary"
+						disabled={!hasSamples() && !lab.isTraining()}
 						onClick={() =>
 							lab.isTraining() ? lab.stopAutoTrain() : lab.trainBurst(20)
 						}
 					>
-						{lab.isTraining() ? 'Pause Training' : 'Train 20 Epochs'}
+						<Show when={lab.isTraining()} fallback={<PlayIcon size={14} />}>
+							<PauseIcon size={14} />
+						</Show>
+						<span>
+							{lab.isTraining()
+								? t().nav.pauseTraining
+								: t().nav.trainBurst(20)}
+						</span>
 					</button>
 				</div>
 			</header>
@@ -54,54 +69,52 @@ const App = () => {
 				{/* Compact Hero + Live Run Summary + Guided 4-Step Bar */}
 				<section class="intro-band">
 					<div class="intro-copy">
-						<h1 class="hero-title">How a Neural Network Learns 0 vs 1</h1>
-						<p class="hero-lead">
-							Draw handwritten digits, inspect every neuron's 8×8 weights and
-							math, add your own training examples, and watch cross-entropy loss
-							drop using Transformers.js tensors.
-						</p>
+						<h1 class="hero-title">{t().hero.title}</h1>
+						<p class="hero-lead">{t().hero.lead}</p>
 					</div>
 
 					<div class="live-summary-line" aria-live="polite">
-						<span class="mono-val">Epoch {lab.epoch()}</span>
+						<span class="mono-val">{t().hero.epochLabel(lab.epoch())}</span>
 						<span aria-hidden="true">·</span>
 						<span class="mono-val">
-							Loss {lab.evaluation().loss.toFixed(3)}
+							{t().hero.lossLabel(lab.evaluation().loss.toFixed(3))}
 						</span>
 						<span aria-hidden="true">·</span>
 						<span class="mono-val">
-							Accuracy {Math.round(lab.evaluation().accuracy * 100)}%
+							{t().hero.accuracyLabel(
+								Math.round(lab.evaluation().accuracy * 100),
+							)}
 						</span>
 						<span aria-hidden="true">·</span>
-						<span>{lab.samples().length} training samples</span>
+						<span>{t().hero.samplesCount(lab.samples().length)}</span>
 					</div>
 
 					<div class="guided-bar">
 						<div
 							class="guided-tabs"
 							role="tablist"
-							aria-label="Guided learning stages"
+							aria-label={t().hero.guidedAriaLabel}
 						>
-							<For each={GUIDED_STAGES}>
-								{(stage) => (
+							<For each={GUIDED_STAGE_IDS}>
+								{(stageId) => (
 									<button
 										type="button"
 										role="tab"
 										aria-selected={
-											lab.activeStage() === stage.id ? 'true' : 'false'
+											lab.activeStage() === stageId ? 'true' : 'false'
 										}
 										class={[
 											'stage-tab',
-											{ active: lab.activeStage() === stage.id },
+											{ active: lab.activeStage() === stageId },
 										]}
-										onClick={() => lab.selectStage(stage.id)}
+										onClick={() => lab.selectStage(stageId)}
 									>
-										{stage.label}
+										{t().hero.stages[stageId].label}
 									</button>
 								)}
 							</For>
 						</div>
-						<p class="stage-goal">{lab.currentStageInfo().goal}</p>
+						<p class="stage-goal">{t().hero.stages[lab.activeStage()].goal}</p>
 					</div>
 				</section>
 
@@ -182,15 +195,16 @@ const App = () => {
 					samples={lab.samples()}
 					evaluation={lab.evaluation()}
 					onLoadSample={(sample) => lab.loadSamplePixels(sample.pixels, true)}
+					onImportSamples={lab.importSamples}
 					onDeleteSample={lab.deleteSample}
 					onResetDataset={lab.resetDataset}
 				/>
 			</main>
 
 			<footer class="app-footer">
-				<span>NeuronLab · Interactive 0 vs 1 Neural Network Education Lab</span>
+				<span>{t().meta.footerSubtitle}</span>
 				<span aria-hidden="true">·</span>
-				<span>Built with @huggingface/transformers Tensors & SolidJS</span>
+				<span>{t().meta.footerBuiltWith}</span>
 			</footer>
 		</div>
 	);

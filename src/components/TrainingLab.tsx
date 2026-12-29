@@ -1,4 +1,5 @@
-import { For, Show, createMemo, createSignal } from 'solid-js';
+import { For, Show, createMemo, createSignal, onCleanup } from 'solid-js';
+import { useI18n } from '../i18n';
 import type { TrainingSample } from '../ml/dataset';
 import {
 	PRETRAINED_MODEL_ID,
@@ -8,6 +9,16 @@ import {
 	type PretrainedComparisonResult,
 } from '../ml/network';
 import { ConfusionMatrix } from './ConfusionMatrix';
+import {
+	ArrowRightIcon,
+	CpuIcon,
+	FastForwardIcon,
+	LoaderIcon,
+	PauseIcon,
+	PlayIcon,
+	RotateCcwIcon,
+	StepForwardIcon,
+} from './Icons';
 import { LossAccuracyChart } from './LossAccuracyChart';
 
 interface TrainingLabProps {
@@ -27,16 +38,32 @@ interface TrainingLabProps {
 	onInspectSample: (sample: TrainingSample) => void;
 }
 
+type PretrainedError =
+	| { kind: 'drawFirst' }
+	| { kind: 'needBothClasses' }
+	| { kind: 'hubUnreachable' }
+	| { kind: 'custom'; message: string }
+	| null;
+
+const PIPELINE_INDICES = [0, 1, 2, 3] as const;
+
 export function TrainingLab(props: TrainingLabProps) {
+	const { t, localizeSampleName } = useI18n();
 	const [pretrainedState, setPretrainedState] = createSignal<
 		'idle' | 'loading' | 'ready' | 'error'
 	>('idle');
 	const [pretrainedProgress, setPretrainedProgress] = createSignal<string>('');
 	const [pretrainedResult, setPretrainedResult] =
 		createSignal<PretrainedComparisonResult | null>(null);
-	const [pretrainedError, setPretrainedError] = createSignal<string | null>(
-		null,
-	);
+	const [pretrainedError, setPretrainedError] =
+		createSignal<PretrainedError>(null);
+
+	let disposed = false;
+	onCleanup(() => {
+		disposed = true;
+	});
+
+	const hasSamples = () => props.samples.length > 0;
 
 	const hardestSample = createMemo(() => {
 		const id = props.evaluation.hardestSampleId;
@@ -48,52 +75,49 @@ export function TrainingLab(props: TrainingLabProps) {
 	});
 
 	const lrHint = () => {
-		if (props.learningRate < 0.2)
-			return 'Gentle steps — very stable, takes more epochs to converge.';
-		if (props.learningRate <= 0.85)
-			return 'Balanced step size — smooth loss drop and crisp weight filters.';
-		return 'Large steps — fast initial drop, but loss can overshoot or wobble.';
+		if (props.learningRate < 0.2) return t().trainingLab.lrGentle;
+		if (props.learningRate <= 0.85) return t().trainingLab.lrBalanced;
+		return t().trainingLab.lrLarge;
 	};
 
-	const pipelineStages = [
-		{
-			num: '1',
-			title: 'Forward Pass',
-			detail: 'Multiply pixels × weights, apply Sigmoid & Softmax',
-		},
-		{
-			num: '2',
-			title: 'Measure Loss',
-			detail: 'Cross-Entropy penalizes wrong or hesitant guesses',
-		},
-		{
-			num: '3',
-			title: 'Backpropagate',
-			detail: 'Compute gradient ∂L/∂w for every single weight',
-		},
-		{
-			num: '4',
-			title: 'Update Weights',
-			detail: 'Shift w ← w − η · ∂L/∂w to reduce future error',
-		},
-	];
+	const errorText = () => {
+		const err = pretrainedError();
+		if (!err) return null;
+		if (err.kind === 'drawFirst') return t().trainingLab.drawFirstError;
+		if (err.kind === 'needBothClasses') {
+			return t().trainingLab.needBothClassesError;
+		}
+		if (err.kind === 'hubUnreachable') {
+			return t().trainingLab.hubUnreachableError;
+		}
+		return err.message;
+	};
 
 	async function handleComparePretrained(): Promise<void> {
 		const hasInk = props.currentPixels.some((p) => p > 0.06);
 		if (!hasInk) {
-			setPretrainedError('Draw a 0 or 1 on the pad first, then compare.');
+			setPretrainedError({ kind: 'drawFirst' });
 			setPretrainedState('error');
 			return;
 		}
+		const hasZero = props.samples.some((s) => s.label === 0);
+		const hasOne = props.samples.some((s) => s.label === 1);
+		if (!hasZero || !hasOne) {
+			setPretrainedError({ kind: 'needBothClasses' });
+			setPretrainedState('error');
+			return;
+		}
+
 		setPretrainedState('loading');
 		setPretrainedError(null);
-		setPretrainedProgress('Initializing ONNX Runtime & downloading weights…');
+		setPretrainedProgress(t().trainingLab.initializingOnnx);
 
 		try {
 			const res = await runPretrainedVisionComparison(
 				props.currentPixels,
 				props.samples,
 				(info) => {
+					if (disposed) return;
 					const pct =
 						typeof info.progress === 'number'
 							? ` (${Math.round(info.progress)}%)`
@@ -101,13 +125,15 @@ export function TrainingLab(props: TrainingLabProps) {
 					setPretrainedProgress(`${info.status}${pct}`);
 				},
 			);
+			if (disposed) return;
 			setPretrainedResult(res);
 			setPretrainedState('ready');
 		} catch (err) {
+			if (disposed) return;
 			setPretrainedError(
 				err instanceof Error
-					? err.message
-					: 'Could not reach Hugging Face Hub in this environment.',
+					? { kind: 'custom', message: err.message }
+					: { kind: 'hubUnreachable' },
 			);
 			setPretrainedState('error');
 		}
@@ -117,62 +143,79 @@ export function TrainingLab(props: TrainingLabProps) {
 		<section class="panel training-panel" id="loss-section">
 			<div class="panel-header">
 				<div>
-					<h2 class="panel-title">Training Process, Loss & Weights</h2>
-					<p class="panel-subtitle">
-						Step through gradient descent one epoch at a time or run continuous
-						training to watch loss fall toward zero
-					</p>
+					<h2 class="panel-title">{t().trainingLab.title}</h2>
+					<p class="panel-subtitle">{t().trainingLab.subtitle}</p>
 				</div>
 				<div class="training-btn-row">
 					<button
 						type="button"
 						class="btn-primary"
+						disabled={!hasSamples() && !props.isTraining}
 						onClick={() => props.onToggleAutoTrain()}
 					>
-						{props.isTraining ? 'Pause Training' : 'Auto Train'}
+						<Show when={props.isTraining} fallback={<PlayIcon size={14} />}>
+							<PauseIcon size={14} />
+						</Show>
+						<span>
+							{props.isTraining
+								? t().trainingLab.pauseTraining
+								: t().trainingLab.autoTrain}
+						</span>
 					</button>
 					<button
 						type="button"
 						class="btn-secondary"
+						disabled={!hasSamples()}
 						onClick={() => props.onStepOne()}
 					>
-						Step +1 Epoch
+						<StepForwardIcon size={14} />
+						<span>{t().trainingLab.stepOne}</span>
 					</button>
 					<button
 						type="button"
 						class="btn-secondary"
+						disabled={!hasSamples()}
 						onClick={() => props.onTrainBurst(20)}
 					>
-						+20 Epochs
+						<FastForwardIcon size={14} />
+						<span>{t().trainingLab.burstEpochs(20)}</span>
 					</button>
 					<button
 						type="button"
 						class="btn-ghost"
 						onClick={() => props.onResetWeights()}
 					>
-						Reset Weights
+						<RotateCcwIcon size={14} />
+						<span>{t().trainingLab.resetWeights}</span>
 					</button>
 				</div>
 			</div>
 
 			{/* 4-Stage Training Loop Strip */}
-			<div class="pipeline-strip" role="list" aria-label="Training loop stages">
-				<For each={pipelineStages}>
-					{(stage, i) => (
-						<div
-							role="listitem"
-							class={[
-								'pipeline-step',
-								{ active: props.activePipelineStep === i() },
-							]}
-						>
-							<div class="pipeline-step-head">
-								<span class="step-num">{stage.num}.</span>
-								<span class="step-title">{stage.title}</span>
+			<div
+				class="pipeline-strip"
+				role="list"
+				aria-label={t().trainingLab.pipelineAria}
+			>
+				<For each={PIPELINE_INDICES}>
+					{(idx) => {
+						const stage = () => t().trainingLab.pipelineStages[idx];
+						return (
+							<div
+								role="listitem"
+								class={[
+									'pipeline-step',
+									{ active: props.activePipelineStep === idx },
+								]}
+							>
+								<div class="pipeline-step-head">
+									<span class="step-num">{idx + 1}.</span>
+									<span class="step-title">{stage().title}</span>
+								</div>
+								<p class="step-detail">{stage().detail}</p>
 							</div>
-							<p class="step-detail">{stage.detail}</p>
-						</div>
-					)}
+						);
+					}}
 				</For>
 			</div>
 
@@ -180,28 +223,32 @@ export function TrainingLab(props: TrainingLabProps) {
 				{/* Left: Loss & Accuracy Curve */}
 				<div class="chart-column">
 					<div class="mini-label-row">
-						<span class="section-kicker">
-							Cross-Entropy Loss & Accuracy Over Epochs
-						</span>
+						<span class="section-kicker">{t().trainingLab.chartTitle}</span>
 						<span class="mono-meta">
-							Epoch {props.epoch} · Loss {props.evaluation.loss.toFixed(3)} ·
-							Acc {Math.round(props.evaluation.accuracy * 100)}%
+							{t().trainingLab.chartSummary(
+								props.epoch,
+								props.evaluation.loss.toFixed(3),
+								Math.round(props.evaluation.accuracy * 100),
+							)}
 						</span>
 					</div>
 
-					<LossAccuracyChart history={props.history} />
+					<LossAccuracyChart
+						history={props.history}
+						isTraining={props.isTraining}
+					/>
 
 					<div class="chart-legend">
 						<span class="legend-item">
 							<span class="swatch swatch-neg" aria-hidden="true" />
-							Loss L = −(1/N) Σ log P(true) — lower is better
+							{t().trainingLab.legendLoss}
 						</span>
 						<span class="legend-sep" aria-hidden="true">
 							·
 						</span>
 						<span class="legend-item">
 							<span class="swatch swatch-acc" aria-hidden="true" />
-							Accuracy % (dashed) — higher is better
+							{t().trainingLab.legendAccuracy}
 						</span>
 					</div>
 
@@ -219,7 +266,7 @@ export function TrainingLab(props: TrainingLabProps) {
 					<div class="slider-control">
 						<div class="slider-header">
 							<label for="lr-slider" class="section-kicker">
-								Learning Rate (η)
+								{t().trainingLab.learningRateLabel}
 							</label>
 							<span class="mono-val">{props.learningRate.toFixed(2)}</span>
 						</div>
@@ -243,24 +290,30 @@ export function TrainingLab(props: TrainingLabProps) {
 						{(hard) => (
 							<div class="hardest-box">
 								<div class="mini-label-row">
-									<span class="section-kicker">Hardest Example Right Now</span>
+									<span class="section-kicker">
+										{t().trainingLab.hardestTitle}
+									</span>
 									<span class="mono-val neg-text">
-										Loss {(hard.stats?.loss ?? 0).toFixed(3)}
+										{t().trainingLab.hardestLoss(
+											(hard.stats?.loss ?? 0).toFixed(3),
+										)}
 									</span>
 								</div>
 								<p class="helper-caption">
-									<strong>{hard.sample.name}</strong> (True: {hard.sample.label}
-									, Guessed: {hard.stats?.predicted ?? 0}, Confidence on true:{' '}
-									{Math.round((hard.stats?.probTrue ?? 0) * 100)}%). Samples
-									with higher loss create larger gradients during
-									backpropagation.
+									<strong>{localizeSampleName(hard.sample)}</strong>
+									{t().trainingLab.hardestDetail(
+										hard.sample.label,
+										hard.stats?.predicted ?? 0,
+										Math.round((hard.stats?.probTrue ?? 0) * 100),
+									)}
 								</p>
 								<button
 									type="button"
 									class="btn-link"
 									onClick={() => props.onInspectSample(hard.sample)}
 								>
-									Load this example onto drawing pad →
+									<span>{t().trainingLab.loadOntoPad}</span>
+									<ArrowRightIcon size={13} />
 								</button>
 							</div>
 						)}
@@ -271,17 +324,20 @@ export function TrainingLab(props: TrainingLabProps) {
 					{/* Transformers.js Tensor & Optional Pretrained ViT Comparison */}
 					<div class="hf-box">
 						<div class="mini-label-row">
-							<span class="section-kicker">Transformers.js Engine</span>
-							<span class="mono-meta">404 live Tensor params</span>
+							<span class="section-kicker">{t().trainingLab.hfTitle}</span>
+							<span class="mono-meta">{t().trainingLab.hfParams}</span>
 						</div>
 						<p class="helper-caption">
-							Your network runs on real{' '}
+							{t().trainingLab.hfDescPrefix}
 							<code class="mono-inline">@huggingface/transformers</code>{' '}
-							<code class="mono-inline">Tensor</code> objects (W1 [6, 64], b1
-							[6], W2 [2, 6], b2 [2]), <code class="mono-inline">dot()</code>,{' '}
-							<code class="mono-inline">softmax()</code>, and{' '}
-							<code class="mono-inline">RawImage</code>. Want to compare with a
-							real pretrained Vision Transformer in ONNX?
+							<code class="mono-inline">Tensor</code>
+							{t().trainingLab.hfDescMid1}
+							<code class="mono-inline">dot()</code>
+							{t().trainingLab.hfDescMid2}
+							<code class="mono-inline">softmax()</code>
+							{t().trainingLab.hfDescMid3}
+							<code class="mono-inline">RawImage</code>
+							{t().trainingLab.hfDescSuffix}
 						</p>
 						<div class="hf-action-row">
 							<button
@@ -290,9 +346,17 @@ export function TrainingLab(props: TrainingLabProps) {
 								disabled={pretrainedState() === 'loading'}
 								onClick={() => void handleComparePretrained()}
 							>
-								{pretrainedState() === 'loading'
-									? 'Loading ONNX Model…'
-									: 'Compare with Pretrained ViT (ONNX)'}
+								<Show
+									when={pretrainedState() === 'loading'}
+									fallback={<CpuIcon size={15} />}
+								>
+									<LoaderIcon size={15} />
+								</Show>
+								<span>
+									{pretrainedState() === 'loading'
+										? t().trainingLab.loadingOnnx
+										: t().trainingLab.compareVit}
+								</span>
 							</button>
 							<span class="mono-meta">{PRETRAINED_MODEL_ID}</span>
 						</div>
@@ -303,7 +367,7 @@ export function TrainingLab(props: TrainingLabProps) {
 							</p>
 						</Show>
 
-						<Show when={pretrainedError()}>
+						<Show when={errorText()}>
 							{(err) => <p class="error-note">{err()}</p>}
 						</Show>
 
@@ -312,12 +376,14 @@ export function TrainingLab(props: TrainingLabProps) {
 								<div class="hf-result">
 									<div class="formula-row">
 										<span>
-											Pretrained ViT Prediction ({res.embeddingDim}-dim)
+											{t().trainingLab.vitPrediction(res.embeddingDim)}
 										</span>
-										<strong class="mono-val">Digit {res.predicted}</strong>
+										<strong class="mono-val">
+											{t().drawingPad.digitLabel(res.predicted)}
+										</strong>
 									</div>
 									<div class="formula-row">
-										<span>Cosine similarity to 0 vs 1</span>
+										<span>{t().trainingLab.cosineSimilarity}</span>
 										<span class="mono-val">
 											0: {(res.simZero * 100).toFixed(1)}% · 1:{' '}
 											{(res.simOne * 100).toFixed(1)}%

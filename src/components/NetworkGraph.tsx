@@ -1,4 +1,5 @@
 import { For, Show, createMemo } from 'solid-js';
+import { useI18n } from '../i18n';
 import { GRID_SIZE } from '../ml/dataset';
 import {
 	HIDDEN_SIZE,
@@ -16,6 +17,7 @@ import {
 	weightHeatmapBg,
 	weightStrokeColor,
 } from '../ml/visuals';
+import { EyeIcon, EyeOffIcon } from './Icons';
 
 interface NetworkGraphProps {
 	trace: ForwardTrace;
@@ -44,10 +46,12 @@ const HIDDEN_GAP_Y = 71;
 const HIDDEN_BOX = 48; // renders 8x8 weight heatmap inside!
 
 const OUTPUT_X = 668;
-const OUTPUT_YS = [166, 304];
+const OUTPUT_YS = [166, 304] as const;
 const OUTPUT_R = 38;
 
 export function NetworkGraph(props: NetworkGraphProps) {
+	const { t } = useI18n();
+
 	// Determine which input -> hidden edges to highlight so the diagram is always legible
 	const inputToHiddenEdges = createMemo(() => {
 		const sel = props.selectedNeuron;
@@ -164,7 +168,7 @@ export function NetworkGraph(props: NetworkGraphProps) {
 			const x1 = HIDDEN_X + HIDDEN_BOX / 2 + 4;
 			for (let o = 0; o < OUTPUT_SIZE; o++) {
 				const w = w2[o]?.[h] ?? 0;
-				const y2 = OUTPUT_YS[o];
+				const y2 = OUTPUT_YS[o] ?? OUTPUT_YS[0];
 				const x2 = OUTPUT_X - OUTPUT_R - 4;
 				const highlighted =
 					(sel.layer === 'hidden' && sel.index === h) ||
@@ -195,11 +199,8 @@ export function NetworkGraph(props: NetworkGraphProps) {
 		<section class="panel network-panel" id="network-section">
 			<div class="panel-header">
 				<div>
-					<h2 class="panel-title">Interactive Neural Network</h2>
-					<p class="panel-subtitle">
-						Click any input pixel, hidden filter (H1–H6), or output neuron to
-						inspect its math and learned pattern
-					</p>
+					<h2 class="panel-title">{t().networkGraph.title}</h2>
+					<p class="panel-subtitle">{t().networkGraph.subtitle}</p>
 				</div>
 				<button
 					type="button"
@@ -207,34 +208,41 @@ export function NetworkGraph(props: NetworkGraphProps) {
 					aria-pressed={props.showEdgeLabels ? 'true' : 'false'}
 					onClick={() => props.onToggleEdgeLabels()}
 				>
-					{props.showEdgeLabels ? 'Hide Edge Weights' : 'Show Edge Weights'}
+					<Show when={props.showEdgeLabels} fallback={<EyeIcon size={15} />}>
+						<EyeOffIcon size={15} />
+					</Show>
+					<span>
+						{props.showEdgeLabels
+							? t().networkGraph.hideEdgeWeights
+							: t().networkGraph.showEdgeWeights}
+					</span>
 				</button>
 			</div>
 
-			<div class="network-legend" aria-label="Weight color legend">
+			<div class="network-legend" aria-label={t().networkGraph.legendAria}>
 				<span class="legend-item">
 					<span class="swatch swatch-pos" aria-hidden="true" />
-					Positive weight (+w excites)
+					{t().networkGraph.legendPositive}
 				</span>
 				<span class="legend-sep" aria-hidden="true">
 					·
 				</span>
 				<span class="legend-item">
 					<span class="swatch swatch-neg" aria-hidden="true" />
-					Negative weight (-w inhibits)
+					{t().networkGraph.legendNegative}
 				</span>
 				<span class="legend-sep" aria-hidden="true">
 					·
 				</span>
-				<span class="legend-item">Line thickness = weight strength |w|</span>
+				<span class="legend-item">{t().networkGraph.legendThickness}</span>
 			</div>
 
-			<div class="svg-wrapper">
+			<div class="svg-wrapper" tabindex="0">
 				<svg
 					class="network-svg"
 					viewBox={`0 0 ${SVG_W} ${SVG_H}`}
 					role="img"
-					aria-label="Interactive 64 to 6 to 2 neural network graph for handwritten 0 and 1 classification"
+					aria-label={t().networkGraph.svgAria}
 				>
 					{/* Column titles */}
 					<text
@@ -243,13 +251,13 @@ export function NetworkGraph(props: NetworkGraphProps) {
 						text-anchor="middle"
 						class="svg-col-title"
 					>
-						Input Layer (8×8 = 64 Pixels)
+						{t().networkGraph.colInput}
 					</text>
 					<text x={HIDDEN_X} y={26} text-anchor="middle" class="svg-col-title">
-						Hidden Layer (6 Feature Neurons)
+						{t().networkGraph.colHidden}
 					</text>
 					<text x={OUTPUT_X} y={26} text-anchor="middle" class="svg-col-title">
-						Output Layer (0 vs 1)
+						{t().networkGraph.colOutput}
 					</text>
 
 					{/* Soft backing frame behind 8x8 input grid */}
@@ -362,7 +370,11 @@ export function NetworkGraph(props: NetworkGraphProps) {
 										class="svg-clickable"
 										tabindex="0"
 										role="button"
-										aria-label={`Input neuron row ${r + 1} col ${c + 1}, brightness ${val().toFixed(2)}`}
+										aria-label={t().networkGraph.inputNodeAria(
+											r + 1,
+											c + 1,
+											val().toFixed(2),
+										)}
 										onClick={() =>
 											props.onSelectNeuron({ layer: 'input', index: idx })
 										}
@@ -393,7 +405,7 @@ export function NetworkGraph(props: NetworkGraphProps) {
 							text-anchor="middle"
 							class="svg-helper-note"
 						>
-							Click any pixel to inspect x[r, c]
+							{t().networkGraph.inputHelper}
 						</text>
 					</g>
 
@@ -413,7 +425,8 @@ export function NetworkGraph(props: NetworkGraphProps) {
 								const wTo1 = () => props.weights.w2[1]?.[h] ?? 0;
 								const leanLabel = () => {
 									const diff = wTo1() - wTo0();
-									if (Math.abs(diff) < 0.25) return 'neutral';
+									if (Math.abs(diff) < 0.25)
+										return t().networkGraph.leanNeutral;
 									return diff > 0 ? '→ 1' : '→ 0';
 								};
 								return (
@@ -421,7 +434,10 @@ export function NetworkGraph(props: NetworkGraphProps) {
 										class="svg-clickable"
 										tabindex="0"
 										role="button"
-										aria-label={`Hidden neuron H${h + 1}, activation ${act().toFixed(2)}`}
+										aria-label={t().networkGraph.hiddenNodeAria(
+											h + 1,
+											act().toFixed(2),
+										)}
 										onClick={() =>
 											props.onSelectNeuron({ layer: 'hidden', index: h })
 										}
@@ -532,7 +548,7 @@ export function NetworkGraph(props: NetworkGraphProps) {
 					<g class="layer-output">
 						<For each={OUTPUT_INDICES}>
 							{(o) => {
-								const cy = OUTPUT_YS[o];
+								const cy = OUTPUT_YS[o] ?? OUTPUT_YS[0];
 								const prob = () => props.trace.probs[o] ?? 0.5;
 								const isWinner = () => props.trace.predicted === o;
 								const isSelected = () =>
@@ -553,7 +569,10 @@ export function NetworkGraph(props: NetworkGraphProps) {
 										class="svg-clickable"
 										tabindex="0"
 										role="button"
-										aria-label={`Output neuron for digit ${o}, probability ${Math.round(prob() * 100)} percent`}
+										aria-label={t().networkGraph.outputNodeAria(
+											o,
+											Math.round(prob() * 100),
+										)}
 										onClick={() =>
 											props.onSelectNeuron({ layer: 'output', index: o })
 										}
@@ -605,7 +624,9 @@ export function NetworkGraph(props: NetworkGraphProps) {
 											text-anchor="middle"
 											class={['svg-output-status', { winner: isWinner() }]}
 										>
-											{isWinner() ? `Predicted "${o}"` : `Class "${o}"`}
+											{isWinner()
+												? t().networkGraph.predictedClass(o)
+												: t().networkGraph.otherClass(o)}
 										</text>
 									</g>
 								);

@@ -11,8 +11,10 @@ import {
 	type ChartConfiguration,
 } from 'chart.js';
 import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
+import { useI18n, type TranslationDictionary } from '../i18n';
 import { GRID_SIZE, type TrainingSample } from '../ml/dataset';
 import { formatPercent } from '../ml/visuals';
+import { BarChartColsIcon, BarChartRowsIcon, SlidersIcon } from './Icons';
 
 Chart.register(
 	ArcElement,
@@ -48,7 +50,8 @@ function computeProfile(
 		for (let r = 0; r < GRID_SIZE; r++) {
 			for (let c = 0; c < GRID_SIZE; c++) {
 				const v = sample.pixels[r * GRID_SIZE + c] ?? 0;
-				totals[axis === 'columns' ? c : r] += v;
+				const idx = axis === 'columns' ? c : r;
+				totals[idx] = (totals[idx] ?? 0) + v;
 			}
 		}
 	}
@@ -61,7 +64,7 @@ function computeIntensityHistogram(
 	samples: readonly TrainingSample[],
 ): number[] {
 	// Buckets: Blank (0-0.1), Light (0.1-0.4), Medium (0.4-0.75), Solid (0.75-1.0)
-	const counts = [0, 0, 0, 0];
+	const counts: [number, number, number, number] = [0, 0, 0, 0];
 	if (samples.length === 0) return counts;
 
 	let totalPixels = 0;
@@ -81,6 +84,7 @@ function computeIntensityHistogram(
 }
 
 export function DatasetAnalytics(props: DatasetAnalyticsProps) {
+	const { t } = useI18n();
 	const [distMode, setDistMode] = createSignal<DistributionMode>('columns');
 	const [balanceCanvas, setBalanceCanvas] = createSignal<
 		HTMLCanvasElement | undefined
@@ -108,23 +112,27 @@ export function DatasetAnalytics(props: DatasetAnalyticsProps) {
 		const total = props.samples.length;
 		const zeroRatio = total > 0 ? zeros.length / total : 0.5;
 		const skew = Math.abs(zeroRatio - 0.5);
+		const copy = t().datasetAnalytics;
 
 		const balanceStatus =
 			total === 0
-				? { ok: false, text: 'Empty dataset — add 0 and 1 drawings above' }
+				? { ok: false, text: copy.statusEmpty }
 				: zeros.length === 0 || ones.length === 0
 					? {
 							ok: false,
-							text: `▲ Missing Digit ${zeros.length === 0 ? '0' : '1'} examples`,
+							text: copy.statusMissing(zeros.length === 0 ? 0 : 1),
 						}
 					: skew <= 0.12
 						? {
 								ok: true,
-								text: `✓ Well balanced (${formatPercent(zeros.length, total)} vs ${formatPercent(ones.length, total)})`,
+								text: copy.statusBalanced(
+									formatPercent(zeros.length, total),
+									formatPercent(ones.length, total),
+								),
 							}
 						: {
 								ok: false,
-								text: `▲ Skewed toward Digit ${zeros.length > ones.length ? '0' : '1'} — may bias weights`,
+								text: copy.statusSkewed(zeros.length > ones.length ? 0 : 1),
 							};
 
 		// Average ink coverage (% of canvas filled) for each class
@@ -152,78 +160,63 @@ export function DatasetAnalytics(props: DatasetAnalyticsProps) {
 	const distributionData = createMemo(() => {
 		const mode = distMode();
 		const { zeros, ones } = stats();
+		const copy = t().datasetAnalytics;
 		if (mode === 'columns') {
 			return {
-				labels: [
-					'Col 1',
-					'Col 2',
-					'Col 3',
-					'Col 4',
-					'Col 5',
-					'Col 6',
-					'Col 7',
-					'Col 8',
-				],
-				yTitle: 'Avg Ink %',
+				labels: Array.from({ length: GRID_SIZE }, (_, i) =>
+					copy.colLabel(i + 1),
+				),
 				zeroSeries: computeProfile(zeros, 'columns'),
 				oneSeries: computeProfile(ones, 'columns'),
-				caption:
-					'Digit 0 forms two outer wall peaks (Cols 2 & 7) with a hollow center; Digit 1 spikes sharply in the center (Cols 4 & 5).',
+				caption: copy.captionColumns,
 			};
 		}
 		if (mode === 'rows') {
 			return {
-				labels: [
-					'Row 1',
-					'Row 2',
-					'Row 3',
-					'Row 4',
-					'Row 5',
-					'Row 6',
-					'Row 7',
-					'Row 8',
-				],
-				yTitle: 'Avg Ink %',
+				labels: Array.from({ length: GRID_SIZE }, (_, i) =>
+					copy.rowLabel(i + 1),
+				),
 				zeroSeries: computeProfile(zeros, 'rows'),
 				oneSeries: computeProfile(ones, 'rows'),
-				caption:
-					'Compares top-to-bottom ink density across all 8 rows — top/bottom arches of 0 vs full vertical stem of 1.',
+				caption: copy.captionRows,
 			};
 		}
 		return {
-			labels: [
-				'Blank (0–0.1)',
-				'Soft (0.1–0.4)',
-				'Mid (0.4–0.75)',
-				'Solid (0.75–1)',
-			],
-			yTitle: '% of Pixels',
+			labels: [...copy.intensityLabels],
 			zeroSeries: computeIntensityHistogram(zeros),
 			oneSeries: computeIntensityHistogram(ones),
-			caption:
-				'Shows what percentage of each 8×8 grid falls into blank, soft edge, medium, or solid ink intensity.',
+			caption: copy.captionIntensity,
 		};
 	});
 
 	// Chart.js Instance 1: Class Balance Doughnut
+	// Keep live refs so Chart.js tooltip callbacks never read stale counts or stale locale copy
 	let balanceChart: Chart<'doughnut'> | null = null;
 	let balanceHost: HTMLCanvasElement | null = null;
+	let liveBalanceTotal = 0;
+	let liveDict: TranslationDictionary | null = null;
 
 	createEffect(
 		() => ({
 			el: balanceCanvas(),
 			zeroCount: stats().zeros.length,
 			oneCount: stats().ones.length,
+			dict: t(),
 		}),
-		({ el, zeroCount, oneCount }) => {
+		({ el, zeroCount, oneCount, dict }) => {
 			if (!el) return;
-			const counts = zeroCount + oneCount > 0 ? [zeroCount, oneCount] : [1, 1];
+			liveBalanceTotal = zeroCount + oneCount;
+			liveDict = dict;
+
+			const labels = [
+				dict.drawingPad.digitLabel(0),
+				dict.drawingPad.digitLabel(1),
+			];
+			const counts = liveBalanceTotal > 0 ? [zeroCount, oneCount] : [1, 1];
 			const bg =
-				zeroCount + oneCount > 0
-					? [ZERO_FILL, ONE_FILL]
-					: ['#e2e8f0', '#e2e8f0'];
+				liveBalanceTotal > 0 ? [ZERO_FILL, ONE_FILL] : ['#e2e8f0', '#e2e8f0'];
 			const border =
-				zeroCount + oneCount > 0
+				liveBalanceTotal > 0
 					? [ZERO_STROKE, ONE_STROKE]
 					: ['#cbd5e1', '#cbd5e1'];
 
@@ -232,7 +225,7 @@ export function DatasetAnalytics(props: DatasetAnalyticsProps) {
 				const config: ChartConfiguration<'doughnut'> = {
 					type: 'doughnut',
 					data: {
-						labels: ['Digit 0', 'Digit 1'],
+						labels,
 						datasets: [
 							{
 								data: counts,
@@ -256,10 +249,15 @@ export function DatasetAnalytics(props: DatasetAnalyticsProps) {
 								bodyFont: { family: MONO_FONT, size: 12 },
 								callbacks: {
 									label: (ctx) => {
-										const total = zeroCount + oneCount;
+										if (!liveDict) return '';
+										if (liveBalanceTotal === 0) {
+											return liveDict.datasetAnalytics.tooltipZeroSamples;
+										}
 										const val = ctx.parsed;
-										if (total === 0) return ' 0 samples';
-										return ` ${val} samples (${Math.round((val / total) * 100)}%)`;
+										return liveDict.datasetAnalytics.tooltipSamples(
+											val,
+											Math.round((val / liveBalanceTotal) * 100),
+										);
 									},
 								},
 							},
@@ -269,9 +267,13 @@ export function DatasetAnalytics(props: DatasetAnalyticsProps) {
 				balanceChart = new Chart(el, config);
 				balanceHost = el;
 			} else {
-				balanceChart.data.datasets[0].data = counts;
-				balanceChart.data.datasets[0].backgroundColor = bg;
-				balanceChart.data.datasets[0].borderColor = border;
+				balanceChart.data.labels = labels;
+				const balanceDs = balanceChart.data.datasets[0];
+				if (balanceDs) {
+					balanceDs.data = counts;
+					balanceDs.backgroundColor = bg;
+					balanceDs.borderColor = border;
+				}
 				balanceChart.update('none');
 			}
 		},
@@ -285,8 +287,10 @@ export function DatasetAnalytics(props: DatasetAnalyticsProps) {
 		() => ({
 			el: distCanvas(),
 			dist: distributionData(),
+			digit0Label: t().drawingPad.digitLabel(0),
+			digit1Label: t().drawingPad.digitLabel(1),
 		}),
-		({ el, dist }) => {
+		({ el, dist, digit0Label, digit1Label }) => {
 			if (!el) return;
 			if (distHost !== el || !distChart) {
 				distChart?.destroy();
@@ -296,7 +300,7 @@ export function DatasetAnalytics(props: DatasetAnalyticsProps) {
 						labels: dist.labels,
 						datasets: [
 							{
-								label: 'Digit 0',
+								label: digit0Label,
 								data: dist.zeroSeries,
 								backgroundColor: ZERO_FILL,
 								borderColor: ZERO_STROKE,
@@ -304,7 +308,7 @@ export function DatasetAnalytics(props: DatasetAnalyticsProps) {
 								borderRadius: 4,
 							},
 							{
-								label: 'Digit 1',
+								label: digit1Label,
 								data: dist.oneSeries,
 								backgroundColor: ONE_FILL,
 								borderColor: ONE_STROKE,
@@ -363,8 +367,16 @@ export function DatasetAnalytics(props: DatasetAnalyticsProps) {
 				distHost = el;
 			} else {
 				distChart.data.labels = dist.labels;
-				distChart.data.datasets[0].data = dist.zeroSeries;
-				distChart.data.datasets[1].data = dist.oneSeries;
+				const zeroDs = distChart.data.datasets[0];
+				const oneDs = distChart.data.datasets[1];
+				if (zeroDs) {
+					zeroDs.label = digit0Label;
+					zeroDs.data = dist.zeroSeries;
+				}
+				if (oneDs) {
+					oneDs.label = digit1Label;
+					oneDs.data = dist.oneSeries;
+				}
 				distChart.update('none');
 			}
 		},
@@ -380,22 +392,26 @@ export function DatasetAnalytics(props: DatasetAnalyticsProps) {
 	});
 
 	return (
-		<div
-			class="dataset-analytics"
-			aria-label="Dataset balance and pixel distribution charts"
-		>
+		<div class="dataset-analytics" aria-label={t().datasetAnalytics.regionAria}>
 			{/* Left: Class Balance Doughnut */}
 			<div class="analytics-card">
 				<div class="mini-label-row">
-					<span class="section-kicker">Class Balance (Chart.js)</span>
-					<span class="mono-meta">{stats().total} total</span>
+					<span class="section-kicker">
+						{t().datasetAnalytics.classBalanceTitle}
+					</span>
+					<span class="mono-meta">
+						{t().datasetAnalytics.totalSamples(stats().total)}
+					</span>
 				</div>
 
 				<div class="balance-chart-row">
 					<div class="doughnut-wrap">
 						<canvas
 							ref={setBalanceCanvas}
-							aria-label={`Class balance chart: ${stats().zeros.length} digit 0 samples and ${stats().ones.length} digit 1 samples`}
+							aria-label={t().datasetAnalytics.balanceChartAria(
+								stats().zeros.length,
+								stats().ones.length,
+							)}
 						/>
 						<div class="doughnut-center" aria-hidden="true">
 							<span class="mono-val">
@@ -409,7 +425,7 @@ export function DatasetAnalytics(props: DatasetAnalyticsProps) {
 						<div class="formula-row">
 							<span class="legend-item">
 								<span class="swatch swatch-zero" aria-hidden="true" />
-								Digit 0
+								{t().drawingPad.digitLabel(0)}
 							</span>
 							<span class="mono-val">
 								{stats().zeros.length} (
@@ -419,7 +435,7 @@ export function DatasetAnalytics(props: DatasetAnalyticsProps) {
 						<div class="formula-row">
 							<span class="legend-item">
 								<span class="swatch swatch-acc" aria-hidden="true" />
-								Digit 1
+								{t().drawingPad.digitLabel(1)}
 							</span>
 							<span class="mono-val">
 								{stats().ones.length} (
@@ -428,15 +444,18 @@ export function DatasetAnalytics(props: DatasetAnalyticsProps) {
 						</div>
 						<div class="divider" />
 						<div class="formula-row">
-							<span>Avg ink coverage</span>
+							<span>{t().datasetAnalytics.avgInkCoverage}</span>
 							<span class="mono-meta">
 								0: {stats().avgInkZero}% · 1: {stats().avgInkOne}%
 							</span>
 						</div>
 						<div class="formula-row">
-							<span>Added by student</span>
+							<span>{t().datasetAnalytics.addedByStudent}</span>
 							<span class="mono-meta">
-								{stats().studentZeros} zeros · {stats().studentOnes} ones
+								{t().datasetAnalytics.studentCounts(
+									stats().studentZeros,
+									stats().studentOnes,
+								)}
 							</span>
 						</div>
 					</div>
@@ -457,13 +476,13 @@ export function DatasetAnalytics(props: DatasetAnalyticsProps) {
 				<div class="panel-header">
 					<div>
 						<span class="section-kicker">
-							Pixel Distribution: Digit 0 vs Digit 1 (Chart.js)
+							{t().datasetAnalytics.pixelDistTitle}
 						</span>
 					</div>
 					<div
 						class="tool-group"
 						role="group"
-						aria-label="Pixel distribution view"
+						aria-label={t().datasetAnalytics.distGroupAria}
 					>
 						<button
 							type="button"
@@ -471,7 +490,8 @@ export function DatasetAnalytics(props: DatasetAnalyticsProps) {
 							aria-pressed={distMode() === 'columns' ? 'true' : 'false'}
 							onClick={() => setDistMode('columns')}
 						>
-							Columns (X)
+							<BarChartColsIcon size={13} />
+							<span>{t().datasetAnalytics.modeColumns}</span>
 						</button>
 						<button
 							type="button"
@@ -479,7 +499,8 @@ export function DatasetAnalytics(props: DatasetAnalyticsProps) {
 							aria-pressed={distMode() === 'rows' ? 'true' : 'false'}
 							onClick={() => setDistMode('rows')}
 						>
-							Rows (Y)
+							<BarChartRowsIcon size={13} />
+							<span>{t().datasetAnalytics.modeRows}</span>
 						</button>
 						<button
 							type="button"
@@ -487,7 +508,8 @@ export function DatasetAnalytics(props: DatasetAnalyticsProps) {
 							aria-pressed={distMode() === 'intensity' ? 'true' : 'false'}
 							onClick={() => setDistMode('intensity')}
 						>
-							Intensity
+							<SlidersIcon size={13} />
+							<span>{t().datasetAnalytics.modeIntensity}</span>
 						</button>
 					</div>
 				</div>
@@ -495,7 +517,7 @@ export function DatasetAnalytics(props: DatasetAnalyticsProps) {
 				<div class="bar-chart-wrap">
 					<canvas
 						ref={setDistCanvas}
-						aria-label="Chart.js bar chart comparing pixel distribution between digit 0 and digit 1 training samples"
+						aria-label={t().datasetAnalytics.barChartAria}
 					/>
 				</div>
 

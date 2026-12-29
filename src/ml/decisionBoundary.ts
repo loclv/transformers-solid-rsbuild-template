@@ -102,7 +102,8 @@ export function synthesizeFeaturePixels(
 	const out = new Array<number>(INPUT_SIZE);
 	for (let i = 0; i < INPUT_SIZE; i++) {
 		const val =
-			centerStrength * CENTER_SPINE_MASK[i] + ringStrength * OUTER_RING_MASK[i];
+			centerStrength * (CENTER_SPINE_MASK[i] ?? 0) +
+			ringStrength * (OUTER_RING_MASK[i] ?? 0);
 		out[i] = Math.min(1, Math.max(0, val));
 	}
 	return out;
@@ -125,21 +126,18 @@ export function synthesizePixelPair(
 	return out;
 }
 
-/**
- * Fast, allocation-free forward pass matching DigitNeuralNetwork.forward()
- * for real-time 2D decision boundary evaluation.
- * Returns P(Digit 1) in [0, 1].
- */
-export function predictProbOneFromSnapshot(
+function predictProbOneWithScratch(
 	weights: NetworkWeightsSnapshot,
 	pixels: readonly number[],
+	hiddenA: Float64Array,
 ): number {
-	const hiddenA = new Float64Array(HIDDEN_SIZE);
 	for (let h = 0; h < HIDDEN_SIZE; h++) {
 		const row = weights.w1[h];
 		let z = weights.b1[h] ?? 0;
-		for (let i = 0; i < INPUT_SIZE; i++) {
-			z += (row[i] ?? 0) * (pixels[i] ?? 0);
+		if (row) {
+			for (let i = 0; i < INPUT_SIZE; i++) {
+				z += (row[i] ?? 0) * (pixels[i] ?? 0);
+			}
 		}
 		const clamped = Math.max(-30, Math.min(30, z));
 		hiddenA[h] = 1 / (1 + Math.exp(-clamped));
@@ -150,8 +148,9 @@ export function predictProbOneFromSnapshot(
 	const row0 = weights.w2[0];
 	const row1 = weights.w2[1];
 	for (let h = 0; h < HIDDEN_SIZE; h++) {
-		z0 += (row0[h] ?? 0) * hiddenA[h];
-		z1 += (row1[h] ?? 0) * hiddenA[h];
+		const a = hiddenA[h] ?? 0;
+		z0 += (row0?.[h] ?? 0) * a;
+		z1 += (row1?.[h] ?? 0) * a;
 	}
 
 	// Numerically stable 2-class softmax -> P(1)
@@ -159,6 +158,22 @@ export function predictProbOneFromSnapshot(
 	const e0 = Math.exp(z0 - maxZ);
 	const e1 = Math.exp(z1 - maxZ);
 	return e1 / (e0 + e1);
+}
+
+/**
+ * Fast forward pass matching DigitNeuralNetwork.forward()
+ * for real-time 2D decision boundary evaluation.
+ * Returns P(Digit 1) in [0, 1].
+ */
+export function predictProbOneFromSnapshot(
+	weights: NetworkWeightsSnapshot,
+	pixels: readonly number[],
+): number {
+	return predictProbOneWithScratch(
+		weights,
+		pixels,
+		new Float64Array(HIDDEN_SIZE),
+	);
 }
 
 export interface DecisionGrid {
@@ -173,18 +188,21 @@ export function computeFeatureSpaceGrid(
 ): DecisionGrid {
 	const probs = new Float32Array(resolution * resolution);
 	const scratch = new Array<number>(INPUT_SIZE);
+	const hiddenScratch = new Float64Array(HIDDEN_SIZE);
 
 	for (let row = 0; row < resolution; row++) {
 		const y = 1 - row / (resolution - 1);
 		for (let col = 0; col < resolution; col++) {
 			const x = col / (resolution - 1);
 			for (let i = 0; i < INPUT_SIZE; i++) {
-				const v = x * CENTER_SPINE_MASK[i] + y * OUTER_RING_MASK[i];
+				const v =
+					x * (CENTER_SPINE_MASK[i] ?? 0) + y * (OUTER_RING_MASK[i] ?? 0);
 				scratch[i] = v > 1 ? 1 : v;
 			}
-			probs[row * resolution + col] = predictProbOneFromSnapshot(
+			probs[row * resolution + col] = predictProbOneWithScratch(
 				weights,
 				scratch,
+				hiddenScratch,
 			);
 		}
 	}
@@ -202,6 +220,7 @@ export function computePixelPairGrid(
 	const probs = new Float32Array(resolution * resolution);
 	const scratch = basePixels.slice(0, INPUT_SIZE);
 	while (scratch.length < INPUT_SIZE) scratch.push(0);
+	const hiddenScratch = new Float64Array(HIDDEN_SIZE);
 
 	for (let row = 0; row < resolution; row++) {
 		const valB = 1 - row / (resolution - 1);
@@ -209,9 +228,10 @@ export function computePixelPairGrid(
 		for (let col = 0; col < resolution; col++) {
 			const valA = col / (resolution - 1);
 			scratch[pixelA] = valA;
-			probs[row * resolution + col] = predictProbOneFromSnapshot(
+			probs[row * resolution + col] = predictProbOneWithScratch(
 				weights,
 				scratch,
+				hiddenScratch,
 			);
 		}
 	}

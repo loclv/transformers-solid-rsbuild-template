@@ -15,34 +15,8 @@ import {
 	type SelectedNeuron,
 } from './network';
 
-export interface GuidedStage {
-	id: number;
-	label: string;
-	goal: string;
-}
-
-export const GUIDED_STAGES: readonly GuidedStage[] = [
-	{
-		id: 0,
-		label: '1. Untrained Guess',
-		goal: 'Start with random weights and draw a 0 or 1. Notice the network guesses near 50/50 and Loss stays high (~0.69).',
-	},
-	{
-		id: 1,
-		label: '2. Inspect Neurons',
-		goal: 'Click any pixel, Hidden Neuron H1–H6, or Output 0/1 to inspect its 8×8 weight filter, dot product z, and Sigmoid curve.',
-	},
-	{
-		id: 2,
-		label: '3. Train & Watch Loss Drop',
-		goal: 'Run training epochs to watch Cross-Entropy Loss fall while Hidden Neurons carve out oval "0" rings and vertical "1" spines.',
-	},
-	{
-		id: 3,
-		label: '4. Add Your Own Data',
-		goal: 'Draw your own style of 0 or 1, click Add Drawing as "0" or "1", then retrain to see how new data reshapes weights.',
-	},
-];
+export const GUIDED_STAGE_IDS = [0, 1, 2, 3] as const;
+export type GuidedStageId = (typeof GUIDED_STAGE_IDS)[number];
 
 function scrollToSection(id: string): void {
 	document
@@ -85,12 +59,13 @@ export function createNeuronLab() {
 		index: 0,
 	});
 	const [showEdgeLabels, setShowEdgeLabels] = createSignal(false);
-	const [activeStage, setActiveStage] = createSignal(0);
+	const [activeStage, setActiveStage] = createSignal<GuidedStageId>(0);
 	const [activePipelineStep, setActivePipelineStep] = createSignal(0);
 	const [pulseTick, setPulseTick] = createSignal(0);
 
 	let trainInterval: number | undefined;
 	let stepAnimTimers: number[] = [];
+	let studentSeq = initialSamples.filter((s) => s.source === 'student').length;
 
 	function clearStepTimers(): void {
 		for (const id of stepAnimTimers) window.clearTimeout(id);
@@ -129,10 +104,6 @@ export function createNeuronLab() {
 		}
 		return { zeros, ones };
 	});
-
-	const currentStageInfo = createMemo(
-		() => GUIDED_STAGES[activeStage()] ?? GUIDED_STAGES[0],
-	);
 
 	function stepOneEpoch(animatePipeline = false): void {
 		const list = samples();
@@ -187,9 +158,14 @@ export function createNeuronLab() {
 			stopAutoTrain();
 			return;
 		}
+		if (samples().length === 0) return;
 		setActiveStage(2);
 		setIsTraining(true);
 		trainInterval = window.setInterval(() => {
+			if (samples().length === 0) {
+				stopAutoTrain();
+				return;
+			}
 			stepOneEpoch(false);
 			if (net.epoch >= 200 || (net.lastBackprop?.loss ?? 1) < 0.015) {
 				stopAutoTrain();
@@ -210,12 +186,12 @@ export function createNeuronLab() {
 	}
 
 	function addSample(label: DigitLabel): void {
-		const countForLabel = samples().filter((s) => s.label === label).length + 1;
+		studentSeq += 1;
 		const newSample: TrainingSample = {
-			id: `student-${label}-${Date.now()}`,
+			id: `student-${label}-${Date.now()}-${studentSeq}`,
 			label,
 			pixels: [...pixels()],
-			name: `Your ${label} #${countForLabel}`,
+			name: `Your ${label} #${studentSeq}`,
 			source: 'student',
 		};
 		const next = [newSample, ...samples()];
@@ -226,6 +202,37 @@ export function createNeuronLab() {
 
 	function deleteSample(id: string): void {
 		const next = samples().filter((s) => s.id !== id);
+		if (next.length === 0) {
+			stopAutoTrain();
+		}
+		setSamples(next);
+		saveDataset(next);
+		setEvaluation(net.evaluate(next));
+	}
+
+	function importSamples(
+		incoming: TrainingSample[],
+		mode: 'append' | 'replace',
+	): void {
+		if (incoming.length === 0) return;
+		const existingIds =
+			mode === 'append'
+				? new Set(samples().map((s) => s.id))
+				: new Set<string>();
+		const prepared = incoming.map((item) => {
+			let id = item.id;
+			if (existingIds.has(id)) {
+				studentSeq += 1;
+				id = `student-import-${item.label}-${Date.now()}-${studentSeq}`;
+			}
+			existingIds.add(id);
+			return { ...item, id, pixels: [...item.pixels] };
+		});
+		const next = mode === 'replace' ? prepared : [...prepared, ...samples()];
+		studentSeq = Math.max(
+			studentSeq,
+			next.filter((s) => s.source === 'student').length,
+		);
 		setSamples(next);
 		saveDataset(next);
 		setEvaluation(net.evaluate(next));
@@ -248,6 +255,7 @@ export function createNeuronLab() {
 		const matches = samples().filter((s) => s.label === label);
 		if (matches.length === 0) return;
 		const pick = matches[Math.floor(Math.random() * matches.length)];
+		if (!pick) return;
 		loadSamplePixels(pick.pixels);
 	}
 
@@ -265,7 +273,7 @@ export function createNeuronLab() {
 		setEvaluation(net.evaluate(samples()));
 	}
 
-	function selectStage(stageId: number): void {
+	function selectStage(stageId: GuidedStageId): void {
 		setActiveStage(stageId);
 		if (stageId === 0) {
 			resetWeights();
@@ -302,7 +310,6 @@ export function createNeuronLab() {
 		trace,
 		closestExamples,
 		sampleCounts,
-		currentStageInfo,
 		// Imperative actions
 		setPixels,
 		setLearningRate,
@@ -314,6 +321,7 @@ export function createNeuronLab() {
 		stopAutoTrain,
 		resetWeights,
 		addSample,
+		importSamples,
 		deleteSample,
 		resetDataset,
 		loadPreset,

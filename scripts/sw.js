@@ -34,19 +34,24 @@ self.addEventListener('fetch', (event) => {
 	const url = new URL(request.url);
 	if (request.method !== 'GET' || url.origin !== self.location.origin) return;
 
-	if (request.mode === 'navigate') {
+	const isStaticAsset =
+		/\.(?:txt|xml|json|webmanifest|png|jpe?g|webp|ico|svg|js|mjs|css|wasm|woff2?)$/i.test(
+			url.pathname,
+		);
+
+	if (PRECACHE_URLS.includes(url.pathname) && !url.search) {
+		event.respondWith(
+			(async () => {
+				const cache = await caches.open(CACHE_NAME);
+				return (await cache.match(request)) || fetch(request);
+			})(),
+		);
+	} else if (request.mode === 'navigate' && !isStaticAsset) {
 		// Serve HTML and assets from the same build. Never cache API or user data.
 		event.respondWith(
 			(async () => {
 				const cache = await caches.open(CACHE_NAME);
 				return (await cache.match('/index.html')) || fetch(request);
-			})(),
-		);
-	} else if (PRECACHE_URLS.includes(url.pathname) && !url.search) {
-		event.respondWith(
-			(async () => {
-				const cache = await caches.open(CACHE_NAME);
-				return (await cache.match(request)) || fetch(request);
 			})(),
 		);
 	}

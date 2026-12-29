@@ -95,6 +95,17 @@ test('worker installs build assets, serves offline shell, and bypasses APIs', as
 		},
 	});
 	assert.match(await (await pending).text(), /<html/);
+	handlers.fetch({
+		request: {
+			method: 'GET',
+			mode: 'navigate',
+			url: 'https://app.test/llms.txt',
+		},
+		respondWith: (promise) => {
+			pending = promise;
+		},
+	});
+	assert.match(await (await pending).text(), /^# NeuronLab/);
 	for (const url of [
 		'https://app.test/api/data',
 		'https://other.test/file.js',

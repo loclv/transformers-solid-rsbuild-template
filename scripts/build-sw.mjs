@@ -19,7 +19,11 @@ async function listFiles(directory, prefix = '') {
 const template = await readFile('scripts/sw.js', 'utf8');
 const files = (await listFiles(output))
 	.filter(
-		(file) => file !== 'sw.js' && file !== '_headers' && !file.endsWith('.map'),
+		(file) =>
+			file !== 'sw.js' &&
+			file !== '_headers' &&
+			file !== 'og-image.jpg' &&
+			!file.endsWith('.map'),
 	)
 	.sort();
 const hash = createHash('sha256').update(template);

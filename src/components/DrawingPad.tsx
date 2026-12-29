@@ -1,4 +1,12 @@
-import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js';
+import {
+	For,
+	Show,
+	createEffect,
+	createSignal,
+	onCleanup,
+	untrack,
+} from 'solid-js';
+import { useI18n } from '../i18n';
 import {
 	GRID_SIZE,
 	canvasToInputTensor,
@@ -11,6 +19,13 @@ import type {
 	SimilarExample,
 } from '../ml/network';
 import { inkShade } from '../ml/visuals';
+import {
+	EraserIcon,
+	PenIcon,
+	PlusCircleIcon,
+	SparklesIcon,
+	TrashIcon,
+} from './Icons';
 
 interface DrawingPadProps {
 	pixels: number[];
@@ -28,33 +43,68 @@ interface DrawingPadProps {
 	onLoadSamplePixels: (pixels: number[]) => void;
 }
 
+type SaveNotice =
+	{ kind: 'drawFirst' } | { kind: 'added'; digit: DigitLabel } | null;
+
 const CANVAS_PX = 192;
 
 export function DrawingPad(props: DrawingPadProps) {
+	const { t, localizeSampleName } = useI18n();
 	const [canvasEl, setCanvasEl] = createSignal<HTMLCanvasElement | undefined>(
 		undefined,
 	);
 	const [isDrawing, setIsDrawing] = createSignal(false);
 	const [tool, setTool] = createSignal<'pen' | 'eraser'>('pen');
-	const [addedNotice, setAddedNotice] = createSignal<string | null>(null);
+	const [addedNotice, setAddedNotice] = createSignal<SaveNotice>(null);
 
 	let lastPoint: { x: number; y: number } | null = null;
 	let noticeTimer: number | undefined;
+	let extractRaf: number | undefined;
+
+	function flushTensorExtraction(): void {
+		if (extractRaf !== undefined) {
+			window.cancelAnimationFrame(extractRaf);
+			extractRaf = undefined;
+		}
+		const el = canvasEl();
+		if (!el) return;
+		const { pixels } = canvasToInputTensor(el);
+		props.onPixelsChange(pixels);
+	}
+
+	function scheduleTensorExtraction(): void {
+		if (extractRaf !== undefined) return;
+		extractRaf = window.requestAnimationFrame(() => {
+			extractRaf = undefined;
+			const el = canvasEl();
+			if (!el) return;
+			const { pixels } = canvasToInputTensor(el);
+			props.onPixelsChange(pixels);
+		});
+	}
 
 	onCleanup(() => {
 		window.clearTimeout(noticeTimer);
+		if (extractRaf !== undefined) {
+			window.cancelAnimationFrame(extractRaf);
+			extractRaf = undefined;
+		}
 	});
 
-	// Sync canvas whenever an external sample or clear triggers canvasVersion change
+	// Sync canvas ONLY when an external sample load or clear increments canvasVersion.
+	// Reading props.pixels inside the untracked apply callback avoids overwriting
+	// smooth freehand strokes with 8x8 circles on every pointer move.
 	createEffect(
 		() => ({
 			el: canvasEl(),
 			version: props.canvasVersion,
-			pixels: props.pixels,
 		}),
-		({ el, pixels }) => {
+		({ el }) => {
 			if (!el) return;
-			drawPixelsToCanvas(el, pixels);
+			drawPixelsToCanvas(
+				el,
+				untrack(() => props.pixels),
+			);
 		},
 	);
 
@@ -92,15 +142,19 @@ export function DrawingPad(props: DrawingPadProps) {
 		ctx.stroke();
 		lastPoint = point;
 
-		// Run canvas through Transformers.js RawImage -> 8x8 Tensor
-		const { pixels } = canvasToInputTensor(el);
-		props.onPixelsChange(pixels);
+		// Batch Transformers.js RawImage -> 8x8 Tensor extraction to animation frames
+		scheduleTensorExtraction();
 	}
 
 	function handlePointerDown(event: PointerEvent): void {
+		if (event.pointerType === 'mouse' && event.button !== 0) return;
 		const el = canvasEl();
 		if (!el) return;
-		el.setPointerCapture(event.pointerId);
+		try {
+			el.setPointerCapture(event.pointerId);
+		} catch {
+			// Ignore capture errors on synthetic pointer events
+		}
 		setIsDrawing(true);
 		lastPoint = null;
 		strokeTo(getCanvasCoords(event), true);
@@ -115,6 +169,7 @@ export function DrawingPad(props: DrawingPadProps) {
 		if (!isDrawing()) return;
 		setIsDrawing(false);
 		lastPoint = null;
+		flushTensorExtraction();
 		const el = canvasEl();
 		if (el && el.hasPointerCapture(event.pointerId)) {
 			el.releasePointerCapture(event.pointerId);
@@ -124,13 +179,13 @@ export function DrawingPad(props: DrawingPadProps) {
 	function handleSave(label: DigitLabel): void {
 		const hasInk = props.pixels.some((p) => p > 0.08);
 		if (!hasInk) {
-			setAddedNotice('Draw a digit on the pad first.');
+			setAddedNotice({ kind: 'drawFirst' });
 			window.clearTimeout(noticeTimer);
 			noticeTimer = window.setTimeout(() => setAddedNotice(null), 2200);
 			return;
 		}
 		props.onAddSample(label);
-		setAddedNotice(`Added to training data as "${label}".`);
+		setAddedNotice({ kind: 'added', digit: label });
 		window.clearTimeout(noticeTimer);
 		noticeTimer = window.setTimeout(() => setAddedNotice(null), 2200);
 	}
@@ -139,24 +194,37 @@ export function DrawingPad(props: DrawingPadProps) {
 	const prob0Pct = () => Math.round(props.trace.probs[0] * 100);
 	const prob1Pct = () => Math.round(props.trace.probs[1] * 100);
 
+	const noticeText = () => {
+		const notice = addedNotice();
+		if (!notice) return null;
+		return notice.kind === 'drawFirst'
+			? t().drawingPad.drawFirstNotice
+			: t().drawingPad.addedNotice(notice.digit);
+	};
+
 	return (
 		<section class="panel drawing-panel" id="draw-section">
 			<div class="panel-header">
 				<div>
-					<h2 class="panel-title">Draw a 0 or 1</h2>
+					<h2 class="panel-title">{t().drawingPad.title}</h2>
 					<p class="panel-subtitle">
-						Sketch on the pad or load a sample — converted live via{' '}
+						{t().drawingPad.subtitlePrefix}{' '}
 						<code class="mono-inline">RawImage → Tensor [1, 8, 8]</code>
 					</p>
 				</div>
-				<div class="tool-group" role="group" aria-label="Drawing tool">
+				<div
+					class="tool-group"
+					role="group"
+					aria-label={t().drawingPad.toolGroupAria}
+				>
 					<button
 						type="button"
 						class={['seg-btn', { active: tool() === 'pen' }]}
 						aria-pressed={tool() === 'pen' ? 'true' : 'false'}
 						onClick={() => setTool('pen')}
 					>
-						Pen
+						<PenIcon size={13} />
+						<span>{t().drawingPad.pen}</span>
 					</button>
 					<button
 						type="button"
@@ -164,7 +232,8 @@ export function DrawingPad(props: DrawingPadProps) {
 						aria-pressed={tool() === 'eraser' ? 'true' : 'false'}
 						onClick={() => setTool('eraser')}
 					>
-						Eraser
+						<EraserIcon size={13} />
+						<span>{t().drawingPad.eraser}</span>
 					</button>
 				</div>
 			</div>
@@ -177,7 +246,7 @@ export function DrawingPad(props: DrawingPadProps) {
 							width={CANVAS_PX}
 							height={CANVAS_PX}
 							class="draw-canvas"
-							aria-label="Handwritten digit drawing pad"
+							aria-label={t().drawingPad.canvasAria}
 							onPointerDown={handlePointerDown}
 							onPointerMove={handlePointerMove}
 							onPointerUp={handlePointerUp}
@@ -185,7 +254,7 @@ export function DrawingPad(props: DrawingPadProps) {
 						/>
 						<Show when={!hasInk()}>
 							<div class="canvas-hint" aria-hidden="true">
-								Draw 0 or 1 here
+								{t().drawingPad.canvasHint}
 							</div>
 						</Show>
 					</div>
@@ -194,36 +263,41 @@ export function DrawingPad(props: DrawingPadProps) {
 						<button
 							type="button"
 							class="btn-secondary"
+							disabled={props.sampleCounts.zeros === 0}
 							onClick={() => props.onLoadPreset(0)}
 						>
-							Sample 0
+							<SparklesIcon size={13} />
+							<span>{t().drawingPad.sampleDigit(0)}</span>
 						</button>
 						<button
 							type="button"
 							class="btn-secondary"
+							disabled={props.sampleCounts.ones === 0}
 							onClick={() => props.onLoadPreset(1)}
 						>
-							Sample 1
+							<SparklesIcon size={13} />
+							<span>{t().drawingPad.sampleDigit(1)}</span>
 						</button>
 						<button
 							type="button"
 							class="btn-ghost"
 							onClick={() => props.onClear()}
 						>
-							Clear
+							<TrashIcon size={13} />
+							<span>{t().drawingPad.clear}</span>
 						</button>
 					</div>
 				</div>
 
 				<div class="tensor-preview-col">
 					<div class="mini-label-row">
-						<span class="mini-label">8×8 Input Tensor</span>
-						<span class="mono-meta">64 neurons</span>
+						<span class="mini-label">{t().drawingPad.inputTensorLabel}</span>
+						<span class="mono-meta">{t().drawingPad.neuronsCount(64)}</span>
 					</div>
 					<div
 						class="pixel-grid-8"
 						role="grid"
-						aria-label="8 by 8 input tensor pixels"
+						aria-label={t().drawingPad.pixelGridAria}
 					>
 						<For each={props.pixels} keyed={false}>
 							{(val, idx) => {
@@ -239,8 +313,16 @@ export function DrawingPad(props: DrawingPadProps) {
 										style={{
 											background: inkShade(val()),
 										}}
-										title={`Input x[${row},${col}] = ${val().toFixed(2)} — click to inspect`}
-										aria-label={`Input pixel row ${row + 1} column ${col + 1}, value ${val().toFixed(2)}`}
+										title={t().drawingPad.pixelTitle(
+											row,
+											col,
+											val().toFixed(2),
+										)}
+										aria-label={t().drawingPad.pixelAria(
+											row + 1,
+											col + 1,
+											val().toFixed(2),
+										)}
 										onClick={() =>
 											props.onSelectNeuron({ layer: 'input', index: idx })
 										}
@@ -249,9 +331,7 @@ export function DrawingPad(props: DrawingPadProps) {
 							}}
 						</For>
 					</div>
-					<p class="helper-caption">
-						Click any pixel cell to inspect its input value and weights.
-					</p>
+					<p class="helper-caption">{t().drawingPad.pixelHelper}</p>
 				</div>
 			</div>
 
@@ -259,19 +339,18 @@ export function DrawingPad(props: DrawingPadProps) {
 
 			<div class="prediction-box">
 				<div class="prediction-head">
-					<span class="section-kicker">Live Network Prediction</span>
+					<span class="section-kicker">{t().drawingPad.livePrediction}</span>
 					<span class="mono-meta">
-						{props.epoch === 0 ? 'Untrained weights' : `Epoch ${props.epoch}`}
+						{props.epoch === 0
+							? t().drawingPad.untrainedWeights
+							: t().drawingPad.epochCount(props.epoch)}
 					</span>
 				</div>
 
 				<Show
 					when={hasInk()}
 					fallback={
-						<p class="empty-prediction">
-							Draw a 0 or 1 above (or click Sample 0 / Sample 1) to watch
-							signals flow through every neuron.
-						</p>
+						<p class="empty-prediction">{t().drawingPad.emptyPrediction}</p>
 					}
 				>
 					<div class="prediction-result-row">
@@ -287,9 +366,11 @@ export function DrawingPad(props: DrawingPadProps) {
 							<div class="prob-row">
 								<div class="prob-labels">
 									<span class="prob-name">
-										Digit 0{' '}
+										{t().drawingPad.digitLabel(0)}{' '}
 										<Show when={props.trace.predicted === 0}>
-											<span class="winner-text">· Predicted</span>
+											<span class="winner-text">
+												{t().drawingPad.predictedTag}
+											</span>
 										</Show>
 									</span>
 									<span class="mono-val">{prob0Pct()}%</span>
@@ -305,9 +386,11 @@ export function DrawingPad(props: DrawingPadProps) {
 							<div class="prob-row">
 								<div class="prob-labels">
 									<span class="prob-name">
-										Digit 1{' '}
+										{t().drawingPad.digitLabel(1)}{' '}
 										<Show when={props.trace.predicted === 1}>
-											<span class="winner-text">· Predicted</span>
+											<span class="winner-text">
+												{t().drawingPad.predictedTag}
+											</span>
 										</Show>
 									</span>
 									<span class="mono-val">{prob1Pct()}%</span>
@@ -328,9 +411,12 @@ export function DrawingPad(props: DrawingPadProps) {
 
 			<div class="add-data-box">
 				<div class="prediction-head">
-					<span class="section-kicker">Teach the Network (Add Data)</span>
+					<span class="section-kicker">{t().drawingPad.teachTitle}</span>
 					<span class="mono-meta">
-						{props.sampleCounts.zeros} zeros · {props.sampleCounts.ones} ones
+						{t().drawingPad.countsSummary(
+							props.sampleCounts.zeros,
+							props.sampleCounts.ones,
+						)}
 					</span>
 				</div>
 				<div class="add-data-actions">
@@ -339,17 +425,19 @@ export function DrawingPad(props: DrawingPadProps) {
 						class="btn-add-zero"
 						onClick={() => handleSave(0)}
 					>
-						Add Drawing as "0"
+						<PlusCircleIcon size={15} />
+						<span>{t().drawingPad.addDrawingAs(0)}</span>
 					</button>
 					<button
 						type="button"
 						class="btn-add-one"
 						onClick={() => handleSave(1)}
 					>
-						Add Drawing as "1"
+						<PlusCircleIcon size={15} />
+						<span>{t().drawingPad.addDrawingAs(1)}</span>
 					</button>
 				</div>
-				<Show when={addedNotice()}>
+				<Show when={noticeText()}>
 					{(msg) => <p class="save-feedback">{msg()}</p>}
 				</Show>
 			</div>
@@ -358,7 +446,7 @@ export function DrawingPad(props: DrawingPadProps) {
 				<div class="divider" />
 				<div class="similar-box">
 					<div class="prediction-head">
-						<span class="section-kicker">Closest Training Examples</span>
+						<span class="section-kicker">{t().drawingPad.closestTitle}</span>
 						<span class="mono-meta">cos_sim()</span>
 					</div>
 					<div class="similar-list">
@@ -368,13 +456,18 @@ export function DrawingPad(props: DrawingPadProps) {
 									type="button"
 									class="similar-item"
 									onClick={() => props.onLoadSamplePixels(item.sample.pixels)}
-									title="Click to load this example onto the canvas"
+									title={t().drawingPad.loadExampleTitle}
 								>
 									<span class="similar-name">
-										Label {item.sample.label} · {item.sample.name}
+										{t().drawingPad.labelAndName(
+											item.sample.label,
+											localizeSampleName(item.sample),
+										)}
 									</span>
 									<span class="mono-val">
-										{Math.round(Math.max(0, item.similarity) * 100)}% match
+										{t().drawingPad.matchPct(
+											Math.round(Math.max(0, item.similarity) * 100),
+										)}
 									</span>
 								</button>
 							)}

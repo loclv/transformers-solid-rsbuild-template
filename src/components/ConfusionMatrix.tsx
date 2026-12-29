@@ -1,4 +1,5 @@
 import { createMemo } from 'solid-js';
+import { useI18n } from '../i18n';
 import type { TrainingSample } from '../ml/dataset';
 import type { BackpropSummary } from '../ml/network';
 import { formatPercent } from '../ml/visuals';
@@ -21,6 +22,8 @@ function MatrixCell(props: {
 	caption: string;
 	samples: TrainingSample[];
 	kind: 'good' | 'error';
+	noExamplesTitle: string;
+	inspectTitle: string;
 	onInspectSample: (sample: TrainingSample) => void;
 }) {
 	const count = () => props.samples.length;
@@ -39,11 +42,7 @@ function MatrixCell(props: {
 				const first = props.samples[0];
 				if (first) props.onInspectSample(first);
 			}}
-			title={
-				isEmpty()
-					? `No ${props.code} examples`
-					: `Inspect a ${props.code} example (${props.caption})`
-			}
+			title={isEmpty() ? props.noExamplesTitle : props.inspectTitle}
 		>
 			<div class="cm-cell-top">
 				<span class="cm-code">{props.code}</span>
@@ -58,6 +57,8 @@ function MatrixCell(props: {
 }
 
 export function ConfusionMatrix(props: ConfusionMatrixProps) {
+	const { t } = useI18n();
+
 	const buckets = createMemo<MatrixBuckets>(() => {
 		const tp: TrainingSample[] = [];
 		const fn: TrainingSample[] = [];
@@ -99,84 +100,111 @@ export function ConfusionMatrix(props: ConfusionMatrixProps) {
 	});
 
 	return (
-		<div
-			class="cm-section"
-			aria-label="Confusion matrix for digit 0 and 1 predictions"
-		>
+		<div class="cm-section" aria-label={t().confusionMatrix.sectionAria}>
 			<div class="mini-label-row">
-				<span class="section-kicker">
-					Confusion Matrix (Positive = Digit 1)
-				</span>
-				<span class="mono-meta">
-					Click any populated cell to inspect example
-				</span>
+				<span class="section-kicker">{t().confusionMatrix.title}</span>
+				<span class="mono-meta">{t().confusionMatrix.hint}</span>
 			</div>
 
-			<div class="cm-grid" role="table" aria-label="2 by 2 confusion matrix">
+			<div
+				class="cm-grid"
+				role="table"
+				aria-label={t().confusionMatrix.tableAria}
+			>
 				<div class="cm-corner" role="columnheader">
-					Actual \ Pred
+					{t().confusionMatrix.corner}
 				</div>
 				<div class="cm-col-head" role="columnheader">
-					Predicted 1
+					{t().confusionMatrix.predictedCol(1)}
 				</div>
 				<div class="cm-col-head" role="columnheader">
-					Predicted 0
+					{t().confusionMatrix.predictedCol(0)}
 				</div>
 
 				<div class="cm-row-head" role="rowheader">
-					Actual 1
+					{t().confusionMatrix.actualRow(1)}
 				</div>
 				<MatrixCell
-					code="TP · True Positive"
-					caption="1 predicted as 1"
+					code={t().confusionMatrix.tpCode}
+					caption={t().confusionMatrix.tpCaption}
 					samples={buckets().tp}
 					kind="good"
+					noExamplesTitle={t().confusionMatrix.noExamplesTitle(
+						t().confusionMatrix.tpCode,
+					)}
+					inspectTitle={t().confusionMatrix.inspectExampleTitle(
+						t().confusionMatrix.tpCode,
+						t().confusionMatrix.tpCaption,
+					)}
 					onInspectSample={props.onInspectSample}
 				/>
 				<MatrixCell
-					code="FN · False Negative"
-					caption="1 missed as 0"
+					code={t().confusionMatrix.fnCode}
+					caption={t().confusionMatrix.fnCaption}
 					samples={buckets().fn}
 					kind="error"
+					noExamplesTitle={t().confusionMatrix.noExamplesTitle(
+						t().confusionMatrix.fnCode,
+					)}
+					inspectTitle={t().confusionMatrix.inspectExampleTitle(
+						t().confusionMatrix.fnCode,
+						t().confusionMatrix.fnCaption,
+					)}
 					onInspectSample={props.onInspectSample}
 				/>
 
 				<div class="cm-row-head" role="rowheader">
-					Actual 0
+					{t().confusionMatrix.actualRow(0)}
 				</div>
 				<MatrixCell
-					code="FP · False Positive"
-					caption="0 falsely called 1"
+					code={t().confusionMatrix.fpCode}
+					caption={t().confusionMatrix.fpCaption}
 					samples={buckets().fp}
 					kind="error"
+					noExamplesTitle={t().confusionMatrix.noExamplesTitle(
+						t().confusionMatrix.fpCode,
+					)}
+					inspectTitle={t().confusionMatrix.inspectExampleTitle(
+						t().confusionMatrix.fpCode,
+						t().confusionMatrix.fpCaption,
+					)}
 					onInspectSample={props.onInspectSample}
 				/>
 				<MatrixCell
-					code="TN · True Negative"
-					caption="0 predicted as 0"
+					code={t().confusionMatrix.tnCode}
+					caption={t().confusionMatrix.tnCaption}
 					samples={buckets().tn}
 					kind="good"
+					noExamplesTitle={t().confusionMatrix.noExamplesTitle(
+						t().confusionMatrix.tnCode,
+					)}
+					inspectTitle={t().confusionMatrix.inspectExampleTitle(
+						t().confusionMatrix.tnCode,
+						t().confusionMatrix.tnCaption,
+					)}
 					onInspectSample={props.onInspectSample}
 				/>
 			</div>
 
 			<div class="cm-metrics-line">
 				<span>
-					Precision (1):{' '}
+					{t().confusionMatrix.precision}{' '}
 					<strong class="mono-val">{metrics().precisionText}</strong>
 				</span>
 				<span aria-hidden="true">·</span>
 				<span>
-					Recall (1): <strong class="mono-val">{metrics().recallText}</strong>
+					{t().confusionMatrix.recall}{' '}
+					<strong class="mono-val">{metrics().recallText}</strong>
 				</span>
 				<span aria-hidden="true">·</span>
 				<span>
-					Specificity (0):{' '}
+					{t().confusionMatrix.specificity}{' '}
 					<strong class="mono-val">{metrics().specificityText}</strong>
 				</span>
 				<span aria-hidden="true">·</span>
 				<span>
-					F1 Score: <strong class="mono-val">{metrics().f1Text}</strong>
+					{t().confusionMatrix.f1Score}{' '}
+					<strong class="mono-val">{metrics().f1Text}</strong>
 				</span>
 			</div>
 		</div>
