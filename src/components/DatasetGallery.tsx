@@ -1,6 +1,7 @@
 import { For, Show, createMemo, createSignal } from 'solid-js';
 import { GRID_SIZE, type TrainingSample } from '../ml/dataset';
 import type { BackpropSummary } from '../ml/network';
+import { inkShade } from '../ml/visuals';
 
 interface DatasetGalleryProps {
 	samples: TrainingSample[];
@@ -110,7 +111,7 @@ export function DatasetGallery(props: DatasetGalleryProps) {
 													<span
 														class="thumb-cell"
 														style={{
-															background: `rgba(15, 23, 42, ${(0.04 + px() * 0.92).toFixed(2)})`,
+															background: inkShade(px()),
 														}}
 													/>
 												)}

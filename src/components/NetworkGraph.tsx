@@ -7,6 +7,15 @@ import {
 	type NetworkWeightsSnapshot,
 	type SelectedNeuron,
 } from '../ml/network';
+import {
+	HIDDEN_INDICES,
+	OUTPUT_INDICES,
+	PIXEL_INDICES,
+	formatSigned,
+	inkShade,
+	weightHeatmapBg,
+	weightStrokeColor,
+} from '../ml/visuals';
 
 interface NetworkGraphProps {
 	trace: ForwardTrace;
@@ -37,20 +46,6 @@ const HIDDEN_BOX = 48; // renders 8x8 weight heatmap inside!
 const OUTPUT_X = 668;
 const OUTPUT_YS = [166, 304];
 const OUTPUT_R = 38;
-
-function weightColor(w: number, alpha = 0.85): string {
-	return w >= 0
-		? `rgba(2, 132, 199, ${alpha})` // Cerulean blue for positive (+w)
-		: `rgba(220, 38, 38, ${alpha})`; // Coral red for negative (-w)
-}
-
-function heatmapCellColor(w: number, maxAbs: number): string {
-	const norm = Math.min(1, Math.abs(w) / Math.max(0.25, maxAbs));
-	const alpha = 0.08 + norm * 0.86;
-	return w >= 0
-		? `rgba(2, 132, 199, ${alpha.toFixed(2)})`
-		: `rgba(220, 38, 38, ${alpha.toFixed(2)})`;
-}
 
 export function NetworkGraph(props: NetworkGraphProps) {
 	// Determine which input -> hidden edges to highlight so the diagram is always legible
@@ -196,13 +191,6 @@ export function NetworkGraph(props: NetworkGraphProps) {
 		);
 	});
 
-	const pixelIndices = Array.from(
-		{ length: GRID_SIZE * GRID_SIZE },
-		(_, i) => i,
-	);
-	const hiddenIndices = Array.from({ length: HIDDEN_SIZE }, (_, i) => i);
-	const outputIndices = [0, 1];
-
 	return (
 		<section class="panel network-panel" id="network-section">
 			<div class="panel-header">
@@ -287,7 +275,7 @@ export function NetworkGraph(props: NetworkGraphProps) {
 									<path
 										d={pathD}
 										fill="none"
-										stroke={weightColor(edge.weight, alpha)}
+										stroke={weightStrokeColor(edge.weight, alpha)}
 										stroke-width={strokeW.toFixed(2)}
 										class="synapse-path"
 									/>
@@ -320,7 +308,7 @@ export function NetworkGraph(props: NetworkGraphProps) {
 										<path
 											d={pathD}
 											fill="none"
-											stroke={weightColor(edge.weight, alpha)}
+											stroke={weightStrokeColor(edge.weight, alpha)}
 											stroke-width={strokeW.toFixed(2)}
 											class={[
 												'synapse-path',
@@ -348,8 +336,7 @@ export function NetworkGraph(props: NetworkGraphProps) {
 													edge.weight >= 0 ? 'pos-text' : 'neg-text',
 												]}
 											>
-												{edge.weight >= 0 ? '+' : ''}
-												{edge.weight.toFixed(2)}
+												{formatSigned(edge.weight)}
 											</text>
 										</Show>
 									</g>
@@ -360,7 +347,7 @@ export function NetworkGraph(props: NetworkGraphProps) {
 
 					{/* Input layer: 64 clickable 8x8 pixels */}
 					<g class="layer-input">
-						<For each={pixelIndices}>
+						<For each={PIXEL_INDICES}>
 							{(idx) => {
 								const r = Math.floor(idx / GRID_SIZE);
 								const c = idx % GRID_SIZE;
@@ -392,7 +379,7 @@ export function NetworkGraph(props: NetworkGraphProps) {
 											width={INPUT_CELL}
 											height={INPUT_CELL}
 											rx={4}
-											fill={`rgba(15, 23, 42, ${(0.04 + val() * 0.92).toFixed(2)})`}
+											fill={inkShade(val())}
 											stroke={isSelected() ? '#0284c7' : '#cbd5e1'}
 											stroke-width={isSelected() ? 2.5 : 1}
 										/>
@@ -412,7 +399,7 @@ export function NetworkGraph(props: NetworkGraphProps) {
 
 					{/* Hidden layer: 6 neurons, each displaying its live 8x8 learned weight filter */}
 					<g class="layer-hidden">
-						<For each={hiddenIndices}>
+						<For each={HIDDEN_INDICES}>
 							{(h) => {
 								const cy = HIDDEN_START_Y + h * HIDDEN_GAP_Y;
 								const boxX = HIDDEN_X - HIDDEN_BOX / 2;
@@ -472,7 +459,7 @@ export function NetworkGraph(props: NetworkGraphProps) {
 										/>
 
 										{/* 8x8 mini weight heatmap inside the hidden neuron */}
-										<For each={pixelIndices}>
+										<For each={PIXEL_INDICES}>
 											{(pIdx) => {
 												const pr = Math.floor(pIdx / GRID_SIZE);
 												const pc = pIdx % GRID_SIZE;
@@ -484,7 +471,7 @@ export function NetworkGraph(props: NetworkGraphProps) {
 														y={boxY + pr * miniCell + 0.5}
 														width={miniCell - 1}
 														height={miniCell - 1}
-														fill={heatmapCellColor(wVal(), maxAbs())}
+														fill={weightHeatmapBg(wVal(), maxAbs())}
 													/>
 												);
 											}}
@@ -543,7 +530,7 @@ export function NetworkGraph(props: NetworkGraphProps) {
 
 					{/* Output layer: 2 decision neurons (0 and 1) */}
 					<g class="layer-output">
-						<For each={outputIndices}>
+						<For each={OUTPUT_INDICES}>
 							{(o) => {
 								const cy = OUTPUT_YS[o];
 								const prob = () => props.trace.probs[o] ?? 0.5;

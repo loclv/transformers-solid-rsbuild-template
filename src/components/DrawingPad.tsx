@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createSignal } from 'solid-js';
+import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js';
 import {
 	GRID_SIZE,
 	canvasToInputTensor,
@@ -10,6 +10,7 @@ import type {
 	SelectedNeuron,
 	SimilarExample,
 } from '../ml/network';
+import { inkShade } from '../ml/visuals';
 
 interface DrawingPadProps {
 	pixels: number[];
@@ -39,6 +40,10 @@ export function DrawingPad(props: DrawingPadProps) {
 
 	let lastPoint: { x: number; y: number } | null = null;
 	let noticeTimer: number | undefined;
+
+	onCleanup(() => {
+		window.clearTimeout(noticeTimer);
+	});
 
 	// Sync canvas whenever an external sample or clear triggers canvasVersion change
 	createEffect(
@@ -232,7 +237,7 @@ export function DrawingPad(props: DrawingPadProps) {
 										type="button"
 										class={['pixel-cell', { selected: isSelected() }]}
 										style={{
-											background: `rgba(15, 23, 42, ${0.04 + val() * 0.92})`,
+											background: inkShade(val()),
 										}}
 										title={`Input x[${row},${col}] = ${val().toFixed(2)} — click to inspect`}
 										aria-label={`Input pixel row ${row + 1} column ${col + 1}, value ${val().toFixed(2)}`}

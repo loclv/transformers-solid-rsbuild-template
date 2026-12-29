@@ -7,6 +7,8 @@ import {
 	type EpochMetric,
 	type PretrainedComparisonResult,
 } from '../ml/network';
+import { ConfusionMatrix } from './ConfusionMatrix';
+import { LossAccuracyChart } from './LossAccuracyChart';
 
 interface TrainingLabProps {
 	epoch: number;
@@ -25,13 +27,6 @@ interface TrainingLabProps {
 	onInspectSample: (sample: TrainingSample) => void;
 }
 
-const CHART_W = 540;
-const CHART_H = 190;
-const PAD_L = 44;
-const PAD_R = 20;
-const PAD_T = 18;
-const PAD_B = 30;
-
 export function TrainingLab(props: TrainingLabProps) {
 	const [pretrainedState, setPretrainedState] = createSignal<
 		'idle' | 'loading' | 'ready' | 'error'
@@ -42,49 +37,6 @@ export function TrainingLab(props: TrainingLabProps) {
 	const [pretrainedError, setPretrainedError] = createSignal<string | null>(
 		null,
 	);
-
-	const chartGeometry = createMemo(() => {
-		const pts = props.history;
-		const plotW = CHART_W - PAD_L - PAD_R;
-		const plotH = CHART_H - PAD_T - PAD_B;
-		const maxEpoch = Math.max(10, pts[pts.length - 1]?.epoch ?? 10);
-		const maxLoss = Math.max(
-			0.85,
-			...pts.map((p) => Math.min(2.5, p.loss * 1.1)),
-		);
-
-		const toX = (ep: number) => PAD_L + (ep / maxEpoch) * plotW;
-		const toYLoss = (loss: number) =>
-			PAD_T + (1 - Math.min(maxLoss, loss) / maxLoss) * plotH;
-		const toYAcc = (acc: number) => PAD_T + (1 - acc) * plotH;
-
-		const lossPath = pts
-			.map(
-				(p, i) =>
-					`${i === 0 ? 'M' : 'L'} ${toX(p.epoch).toFixed(1)} ${toYLoss(p.loss).toFixed(1)}`,
-			)
-			.join(' ');
-
-		const accPath = pts
-			.map(
-				(p, i) =>
-					`${i === 0 ? 'M' : 'L'} ${toX(p.epoch).toFixed(1)} ${toYAcc(p.accuracy).toFixed(1)}`,
-			)
-			.join(' ');
-
-		const last = pts[pts.length - 1];
-		return {
-			lossPath,
-			accPath,
-			maxEpoch,
-			maxLoss,
-			lastX: last ? toX(last.epoch) : PAD_L,
-			lastLossY: last ? toYLoss(last.loss) : toYLoss(0.69),
-			lastAccY: last ? toYAcc(last.accuracy) : toYAcc(0.5),
-			plotW,
-			plotH,
-		};
-	});
 
 	const hardestSample = createMemo(() => {
 		const id = props.evaluation.hardestSampleId;
@@ -237,99 +189,7 @@ export function TrainingLab(props: TrainingLabProps) {
 						</span>
 					</div>
 
-					<svg
-						class="loss-chart-svg"
-						viewBox={`0 0 ${CHART_W} ${CHART_H}`}
-						role="img"
-						aria-label={`Training loss curve currently at ${props.evaluation.loss.toFixed(3)} after ${props.epoch} epochs`}
-					>
-						{/* Horizontal gridlines */}
-						<For each={[0, 0.25, 0.5, 0.75, 1]}>
-							{(frac) => {
-								const y = PAD_T + frac * (CHART_H - PAD_T - PAD_B);
-								const lossTick = (chartGeometry().maxLoss * (1 - frac)).toFixed(
-									2,
-								);
-								return (
-									<g>
-										<line
-											x1={PAD_L}
-											y1={y}
-											x2={CHART_W - PAD_R}
-											y2={y}
-											stroke="#e2e8f0"
-											stroke-dasharray={frac === 1 ? undefined : '3 3'}
-										/>
-										<text
-											x={PAD_L - 6}
-											y={y + 3}
-											text-anchor="end"
-											class="axis-tick"
-										>
-											{lossTick}
-										</text>
-									</g>
-								);
-							}}
-						</For>
-
-						{/* Accuracy line (Emerald dashed) */}
-						<Show when={props.history.length > 1}>
-							<path
-								d={chartGeometry().accPath}
-								fill="none"
-								stroke="#059669"
-								stroke-width="2"
-								stroke-dasharray="5 3"
-							/>
-						</Show>
-
-						{/* Loss line (Coral Red solid) */}
-						<Show when={props.history.length > 1}>
-							<path
-								d={chartGeometry().lossPath}
-								fill="none"
-								stroke="#dc2626"
-								stroke-width="2.6"
-							/>
-						</Show>
-
-						{/* Current points */}
-						<circle
-							cx={chartGeometry().lastX}
-							cy={chartGeometry().lastLossY}
-							r={4.5}
-							fill="#dc2626"
-							stroke="#ffffff"
-							stroke-width="1.5"
-						/>
-						<circle
-							cx={chartGeometry().lastX}
-							cy={chartGeometry().lastAccY}
-							r={4}
-							fill="#059669"
-							stroke="#ffffff"
-							stroke-width="1.5"
-						/>
-
-						{/* X-axis labels */}
-						<text
-							x={PAD_L}
-							y={CHART_H - 8}
-							text-anchor="start"
-							class="axis-tick"
-						>
-							Epoch 0
-						</text>
-						<text
-							x={CHART_W - PAD_R}
-							y={CHART_H - 8}
-							text-anchor="end"
-							class="axis-tick"
-						>
-							Epoch {chartGeometry().maxEpoch}
-						</text>
-					</svg>
+					<LossAccuracyChart history={props.history} />
 
 					<div class="chart-legend">
 						<span class="legend-item">
@@ -344,6 +204,14 @@ export function TrainingLab(props: TrainingLabProps) {
 							Accuracy % (dashed) — higher is better
 						</span>
 					</div>
+
+					<div class="divider" />
+
+					<ConfusionMatrix
+						samples={props.samples}
+						evaluation={props.evaluation}
+						onInspectSample={props.onInspectSample}
+					/>
 				</div>
 
 				{/* Right: Hyperparameters + Hardest Example + Transformers.js Engine */}
