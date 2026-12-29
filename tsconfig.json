@@ -8,15 +8,11 @@
 		"types": ["@rsbuild/core/types", "node"],
 		"jsxImportSource": "@solidjs/web",
 		"useDefineForClassFields": true,
-
-		/* modules */
 		"moduleDetection": "force",
 		"moduleResolution": "bundler",
 		"verbatimModuleSyntax": true,
 		"resolveJsonModule": true,
 		"allowImportingTsExtensions": true,
-
-		/* type checking */
 		"noUnusedLocals": true,
 		"noUnusedParameters": true
 	},
