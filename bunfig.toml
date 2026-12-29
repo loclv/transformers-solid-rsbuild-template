@@ -1,3 +1,11 @@
+[install]
+# Delay newly published packages (e.g., 3 days in seconds) as a supply-chain buffer
+minimumReleaseAge = 259200
+linker = "isolated"
+
+[lint]
+ignorePatterns = ["dist/"]
+
 [fmt]
 useTabs = true
 tabWidth = 2
