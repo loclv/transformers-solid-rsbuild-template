@@ -13,8 +13,18 @@
 		"verbatimModuleSyntax": true,
 		"resolveJsonModule": true,
 		"allowImportingTsExtensions": true,
-		"noUnusedLocals": true,
-		"noUnusedParameters": true
+		"strict": true,
+		"noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noImplicitOverride": true,
+    "noImplicitReturns": true,
+    "noPropertyAccessFromIndexSignature": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "allowUnreachableCode": false,
+    "allowUnusedLabels": false,
+    "isolatedModules": true
 	},
-	"include": ["src"]
+	"include": ["src", "env.d.ts"]
 }
